@@ -1,0 +1,45 @@
+import { z } from "zod";
+
+const schema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(5000),
+  CLIENT_ORIGIN: z.string().refine(value => {
+    try {
+      return /^https?:\/\//.test(value) && new URL(value).origin === value;
+    } catch {
+      return false;
+    }
+  }).default("http://localhost:3000"),
+  MONGODB_URI: z.string().trim().regex(/^(?:mongodb(?:\+srv)?:\/\/.+)?$/).default(""),
+  SIMULATOR_ENABLED: z.enum(["true", "false"]).default("true").transform(v => v === "true"),
+  BALL_INTERVAL_MS: z.coerce.number().int().min(1000).max(2500).default(2500),
+  OVERS_PER_INNINGS: z.coerce.number().int().min(1).max(20).default(20),
+  JWT_SECRET: z.string().default(""),
+  JWT_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(1800),
+  BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
+  ADMIN_BOOTSTRAP_ENABLED: z.enum(["true", "false"]).default("false").transform(v => v === "true"),
+  ADMIN_BOOTSTRAP_EMAIL: z.string().trim().toLowerCase().default(""),
+  ADMIN_BOOTSTRAP_TOKEN: z.string().default("")
+});
+
+export function readEnv(input) {
+  const result = schema.safeParse(input);
+  if (!result.success) {
+    throw new Error("Invalid settings in " + result.error.issues.map(i => i.path.join(".")).join(", "));
+  }
+  const env = result.data;
+  if (env.NODE_ENV === "production" && !env.MONGODB_URI) {
+    throw new Error("MONGODB_URI is required in production");
+  }
+  if (env.MONGODB_URI && env.JWT_SECRET.length < 32) {
+    throw new Error("JWT_SECRET must contain at least 32 characters");
+  }
+  if (env.ADMIN_BOOTSTRAP_ENABLED && (
+    !env.MONGODB_URI || !z.email().safeParse(env.ADMIN_BOOTSTRAP_EMAIL).success ||
+    env.ADMIN_BOOTSTRAP_TOKEN.length < 32 ||
+    env.ADMIN_BOOTSTRAP_TOKEN === env.JWT_SECRET
+  )) {
+    throw new Error("Admin bootstrap requires a database, valid email and separate random token (32+ characters)");
+  }
+  return env;
+}

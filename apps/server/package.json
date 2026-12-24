@@ -1,0 +1,26 @@
+{
+  "name": "@krikbuzz/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2",
+    "dotenv": "^17",
+    "express": "^5",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^8",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9",
+    "zod": "^4"
+  },
+  "devDependencies": {
+    "mongodb-memory-server": "^12.1.0",
+    "supertest": "^7",
+    "vitest": "^4"
+  }
+}

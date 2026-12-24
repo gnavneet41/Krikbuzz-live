@@ -1,0 +1,152 @@
+{
+  "info": {
+    "name": "Krikbuzz Live Phase 3",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000/api"
+    },
+    {
+      "key": "adminToken",
+      "value": ""
+    },
+    {
+      "key": "fanToken",
+      "value": ""
+    },
+    {
+      "key": "since",
+      "value": "0"
+    }
+  ],
+  "item": [
+    {
+      "name": "List live matches",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/matches",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Replay balls from start",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/matches/demo/balls?since=0",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "if (pm.response.code === 200) pm.collectionVariables.set(\"since\", pm.response.json().nextSince);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Replay next page",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/matches/demo/balls?since={{since}}&limit=10",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "if (pm.response.code === 200) pm.collectionVariables.set(\"since\", pm.response.json().nextSince);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Simulate as guest",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/matches/demo/simulate",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Simulate as fan",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/matches/demo/simulate",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{fanToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 403\", () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Simulate as admin",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/matches/demo/simulate",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
