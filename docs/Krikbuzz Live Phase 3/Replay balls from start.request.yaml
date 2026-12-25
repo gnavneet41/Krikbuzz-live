@@ -1,0 +1,10 @@
+$kind: http-request
+url: "{{baseUrl}}/matches/demo/balls?since=0"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("HTTP 200", () => pm.response.to.have.status(200));
+      if (pm.response.code === 200) pm.collectionVariables.set("since", pm.response.json().nextSince);
+    language: text/javascript
+order: 2000

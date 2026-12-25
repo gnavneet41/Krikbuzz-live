@@ -1,0 +1,10 @@
+$kind: http-request
+url: "{{baseUrl}}/matches/demo/simulate"
+method: POST
+headers:
+  Authorization: Bearer {{fanToken}}
+scripts:
+  - type: afterResponse
+    code: pm.test("HTTP 403", () => pm.response.to.have.status(403));
+    language: text/javascript
+order: 5000

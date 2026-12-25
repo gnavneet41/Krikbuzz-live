@@ -1,6 +1,10 @@
 import { z } from "zod";
 
 const schema = z.object({
+  GEMINI_API_KEY: z.string().trim().default(""),
+  GEMINI_MATCH_TIMEOUT_MS: z.coerce.number().int().min(500).max(60000).default(12000),
+  GEMINI_MATCH_MODEL: z.string().regex(/^[a-zA-Z0-9._-]+$/).default("gemini-3.1-flash-lite"),
+  GEMINI_MODERATION_MODEL: z.string().regex(/^[a-zA-Z0-9._-]+$/).default("gemini-3.1-flash-lite"),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(5000),
   CLIENT_ORIGIN: z.string().refine(value => {
@@ -15,7 +19,7 @@ const schema = z.object({
   BALL_INTERVAL_MS: z.coerce.number().int().min(1000).max(2500).default(2500),
   OVERS_PER_INNINGS: z.coerce.number().int().min(1).max(20).default(20),
   JWT_SECRET: z.string().default(""),
-  JWT_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(1800),
+  JWT_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(3600),
   BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
   ADMIN_BOOTSTRAP_ENABLED: z.enum(["true", "false"]).default("false").transform(v => v === "true"),
   ADMIN_BOOTSTRAP_EMAIL: z.string().trim().toLowerCase().default(""),

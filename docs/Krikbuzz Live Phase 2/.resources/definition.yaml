@@ -1,0 +1,11 @@
+$kind: collection
+description: ""
+variables:
+  baseUrl: http://localhost:5000/api
+  adminEmail: admin@example.com
+  adminPassword: ""
+  bootstrapToken: ""
+  fanEmail: fan@example.com
+  fanPassword: password123
+  adminToken: ""
+  fanToken: ""

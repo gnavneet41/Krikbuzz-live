@@ -1,13 +1,16 @@
 import dotenv from "dotenv";
 import { once } from "node:events";
+import { createServer } from "node:http";
+import { attachMatchFeed } from "./websocket/matchFeed.js";
 import { createApp } from "./app.js";
 import { readEnv } from "./config/env.js";
 import { connectDatabase, disconnectDatabase } from "./config/database.js";
 import { createSimulator } from "./simulator/simulator.js";
+import { createCommentaryWorker } from "./services/commentaryWorker.js";
 
 dotenv.config({ quiet: true });
 let stage = "configuration";
-let simulator, server;
+let simulator, server, feed, commentary;
 try {
   const env = readEnv(process.env);
   stage = "MongoDB connection";
@@ -21,8 +24,14 @@ try {
     await simulator.start();
   }
   stage = "HTTP listener";
-  server = createApp(env).listen(env.PORT);
+  server = createServer(createApp(env));
+  feed = attachMatchFeed(server, { origin: env.CLIENT_ORIGIN });
+  server.listen(env.PORT);
   await once(server, "listening");
+  if (env.MONGODB_URI) {
+    commentary = createCommentaryWorker(env);
+    commentary.start();
+  }
   console.log("API listening on port", env.PORT);
 
   let shuttingDown = false;
@@ -32,7 +41,7 @@ try {
     try {
       await Promise.all([new Promise((resolve, reject) => {
         server.close(error => error ? reject(error) : resolve());
-      }), simulator?.stop()]);
+      }), simulator?.stop(), commentary?.stop(), feed.close()]);
     } catch {
       process.exitCode = 1;
     } finally {
@@ -43,7 +52,7 @@ try {
   process.once("SIGTERM", shutdown);
 } catch (error) {
   console.error(stage === "configuration" ? error.message : "Startup failed at " + stage);
-  try { await simulator?.stop(); } finally {
+  try { await Promise.all([simulator?.stop(), feed?.close()]); } finally {
     if (server?.listening) server.close();
     await disconnectDatabase();
     process.exitCode = 1;

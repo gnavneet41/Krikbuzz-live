@@ -1,0 +1,8 @@
+$kind: http-request
+url: "{{baseUrl}}/matches/demo/simulate"
+method: POST
+scripts:
+  - type: afterResponse
+    code: pm.test("HTTP 401", () => pm.response.to.have.status(401));
+    language: text/javascript
+order: 4000

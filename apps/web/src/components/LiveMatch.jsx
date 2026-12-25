@@ -1,4 +1,10 @@
+import { useState } from "react";
+import FanChat from "./FanChat.jsx";
+import MatchInsights from "./MatchInsights.jsx";
+import InningsIntelligence from "./InningsIntelligence.jsx";
 import { useLiveMatch } from "../hooks/useLiveMatch.js";
+import PredictionControls from "./PredictionControls.jsx";
+import Leaderboard from "./Leaderboard.jsx";
 
 function ballLabel(ball) {
   if (ball.isWicket) return "W";
@@ -27,7 +33,8 @@ function ballColor(ball) {
 }
 
 export default function LiveMatch() {
-  const { match, balls, status, waiting } = useLiveMatch();
+  const { match, balls, status, waiting, connection, board, readyCount, messages, mergeChat, lines, mergeLines } = useLiveMatch();
+  const [session, setSession] = useState(null);
 
   const message =
     status === "loading"
@@ -38,9 +45,10 @@ export default function LiveMatch() {
           ? "Waiting for the demo match to start."
           : waiting
             ? "Waiting for new deliveries…"
-            : "Live · Refreshes automatically";
+            : connection;
 
   return (
+    <>
     <section
       aria-labelledby="live-score-heading"
       className="mt-6 overflow-hidden rounded-3xl border border-slate-700 bg-[#10232c]"
@@ -59,6 +67,7 @@ export default function LiveMatch() {
           className="text-sm font-semibold text-emerald-200"
         >
           {message}
+          {message !== connection && <span className="ml-2">{connection}</span>}
         </p>
       </div>
 
@@ -191,5 +200,14 @@ export default function LiveMatch() {
         </div>
       )}
     </section>
+    {match && <>
+      <InningsIntelligence match={match} lines={lines} />
+      <MatchInsights matchId={match.matchId} readyCount={readyCount} lines={lines} mergeLines={mergeLines} />
+      <PredictionControls key={session?.user.id ?? "guest"} match={match} connection={connection} session={session} setSession={setSession} />
+      <Leaderboard matchId={match.matchId} board={board} readyCount={readyCount} />
+      <FanChat key={session?.user.id ?? "guest-chat"} matchId={match.matchId} readyCount={readyCount}
+        messages={messages} mergeChat={mergeChat} session={session} setSession={setSession} />
+    </>}
+    </>
   );
 }

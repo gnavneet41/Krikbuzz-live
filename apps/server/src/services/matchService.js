@@ -1,12 +1,18 @@
 import mongoose from "mongoose";
+import { EventEmitter } from "node:events";
 import { Match } from "../models/Match.js";
 import { Ball } from "../models/Ball.js";
+import { Commentary } from "../models/Commentary.js";
+import { initialLine } from "./matchAi.js";
+import { overSummary, statsAt } from "./inningsStats.js";
 import { ApiError } from "../utils/ApiError.js";
 import { calculateDelivery, prepareInnings, formatOvers, runRate } from "../simulator/scoreCalculator.js";
 import { generateBall } from "../simulator/ballGenerator.js";
+import { settlePredictions, leaderboardPage } from "./predictionService.js";
 
 export const DEMO_MATCH_ID = "demo";
 export const LEASE_MS = 8000;
+export const deliveryEvents = new EventEmitter();
 
 export function serializeMatch(match) {
   const { matchId, innings, lastSeq, totalRuns, wickets, legalBalls, overRuns,
@@ -53,8 +59,12 @@ export async function getBalls(matchId, since, limit) {
 
 export async function appendBall(matchId, { owner, generate = generateBall } = {}) {
   let committed = null;
+  let standings;
+  let pendingLine;
   await mongoose.connection.transaction(async session => {
     committed = null;
+    standings = null;
+    pendingLine = null;
     let match;
     if (owner) {
       // The lease is renewed and the score updated inside the same transaction.
@@ -74,12 +84,24 @@ export async function appendBall(matchId, { owner, generate = generateBall } = {
     const current = prepareInnings(match);
     const { delivery, state } = calculateDelivery(current, generate(current));
     const [ball] = await Ball.create([delivery], { session });
+    const line = initialLine(delivery);
+    if (delivery.overComplete || delivery.inningsComplete) {
+      line.summary = overSummary(await statsAt(matchId, delivery.innings, delivery.seq, match.oversPerInnings, session));
+    }
+    await Commentary.create([line], { session });
+    pendingLine = line;
     const updated = await Match.findOneAndUpdate({ matchId, lastSeq: match.lastSeq },
       { $set: state }, { session, returnDocument: "after", runValidators: true }).lean();
     if (!updated) throw new Error("Match sequence changed during transaction");
+    if ((delivery.overComplete || delivery.inningsComplete) && await settlePredictions(delivery, session)) {
+      standings = await leaderboardPage(matchId, delivery.seq, session);
+    }
     committed = { ball: serializeBall(ball.toObject()), match: serializeMatch(updated) };
   }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" } });
   // Expose the delivery only after the transaction commits.
+  if (committed) deliveryEvents.emit("ball", committed.ball);
+  if (pendingLine) deliveryEvents.emit("commentary", pendingLine);
+  if (standings) deliveryEvents.emit("leaderboard", standings);
   return committed;
 }
 

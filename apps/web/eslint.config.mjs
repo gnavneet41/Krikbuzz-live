@@ -22,5 +22,10 @@ export default [
       "no-undef": "error",
       "react/jsx-uses-vars": "error"
     }
+  },
+  {
+    files: ["src/components/Leaderboard.jsx", "src/components/PredictionControls.jsx", "src/components/FanChat.jsx", "src/components/MatchInsights.jsx", "src/components/InningsIntelligence.jsx"],
+    // React 19 function components no longer run propTypes checks.
+    rules: { "react/prop-types": "off" }
   }
 ];

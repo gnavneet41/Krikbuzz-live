@@ -24,7 +24,7 @@ const registration = (email, name = "Fan", password = "password123") => ({ email
 
 beforeAll(async () => {
   replica = await MongoMemoryReplSet.create({
-    replSet: { count: 1, storageEngine: "wiredTiger", args: ["--nounixsocket"] }
+    replSet: { count: 1, storageEngine: "wiredTiger", args: process.platform === "win32" ? [] : ["--nounixsocket"] }
   });
   env = readEnv({
     NODE_ENV: "test", MONGODB_URI: replica.getUri("krikbuzz_test"),
@@ -155,7 +155,7 @@ test("six domain models persist data and enforce key constraints", async () => {
   const prediction = { matchId: "demo", userId, innings: 1, over: 1, bucket: "0-5" };
   await Prediction.create(prediction);
   await expect(Prediction.create(prediction)).rejects.toMatchObject({ code: 11000 });
-  await ChatMessage.create({ matchId: "demo", userId, message: "Hello!" });
+  await ChatMessage.create({ matchId: "demo", userId, message: "Hello!", name: "Fan", approved: true });
   await expect(ChatMessage.create({ matchId: "demo", userId, message: " " })).rejects.toThrow();
   await Commentary.create({ matchId: "demo", seq: 1 });
   await expect(Commentary.create({ matchId: "demo", seq: 1 })).rejects.toMatchObject({ code: 11000 });

@@ -5,6 +5,7 @@ const schema = new mongoose.Schema({
   matchId: { ...matchIdField(), unique: true },
   innings: { ...nonnegativeInt(1), min: 1 },
   lastSeq: nonnegativeInt(0),
+  predictionRevision: nonnegativeInt(0),
   totalRuns: nonnegativeInt(0),
   wickets: { ...nonnegativeInt(0), max: 10 },
   legalBalls: nonnegativeInt(0),

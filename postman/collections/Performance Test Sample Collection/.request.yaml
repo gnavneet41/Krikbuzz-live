@@ -1,0 +1,47 @@
+$kind: http-request
+name: ""
+url: http://localhost:5000/api/matches/demo/chat
+method: POST
+body:
+  type: json
+  content: "{\r
+
+    \    \"message\" : \"Good Game\"\r
+
+    }"
+auth:
+  type: bearer
+  credentials:
+    token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpYXQiOjE3OTgxMTY3ODksImV4cCI6MTc5ODExODU4OSwiYXVkIjoia3Jpa2J1enotd2ViIiwiaXNzIjoia3Jpa2J1enotbGl2ZSIsInN1YiI6IjZiMmNlMTljZjY5MzIwYWQ5OGZlOWU0ZiJ9.SZ8TlPMY6YFFi8Nz0IaFPcxvDpXguxdlms-GtTBCjwE
+scripts:
+  - type: beforeRequest
+    code: |-
+      const requests = Array.from({ length: 6 }, (_, i) =>
+        pm.sendRequest({
+          url: "http://localhost:5000/api/matches/demo/chat",
+          method: "POST",
+          header: {
+            Authorization: `Bearer ${pm.environment.get("fanToken")}`,
+            "Content-Type": "application/json"
+          },
+          body: {
+            mode: "raw",
+            raw: JSON.stringify({ message: `Nice shot! Test ${i + 1}` })
+          }
+        })
+      );
+
+      const responses = await Promise.all(requests);
+      const statuses = responses.map(response => response.code);
+
+      pm.test(`Five approved, one rate-limited — received ${statuses.join(", ")}`, () => {
+        pm.expect(statuses.filter(code => code === 201)).to.have.lengthOf(5);
+        pm.expect(statuses.filter(code => code === 429)).to.have.lengthOf(1);
+      });
+
+      const limited = responses.find(response => response.code === 429);
+      pm.test("429 came from the chat limiter", () => {
+        pm.expect(limited?.json().code).to.eql("CHAT_RATE_LIMIT");
+      });
+    language: text/javascript
+order: 1000

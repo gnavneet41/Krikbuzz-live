@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@krikbuzz/shared": "file:../../packages/shared",
     "react": "^19",
     "react-dom": "^19"
   },

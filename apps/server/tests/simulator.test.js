@@ -2,12 +2,16 @@ import { beforeAll, afterAll, beforeEach, expect, test } from "vitest";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
+import { once } from "node:events";
+import { WebSocket } from "ws";
+import { attachMatchFeed } from "../src/websocket/matchFeed.js";
 import request from "supertest";
 import { connectDatabase, disconnectDatabase } from "../src/config/database.js";
 import { readEnv } from "../src/config/env.js";
 import { createApp } from "../src/app.js";
 import { User } from "../src/models/User.js";
 import { Match } from "../src/models/Match.js";
+import { Commentary } from "../src/models/Commentary.js";
 import { Ball } from "../src/models/Ball.js";
 import { issueToken } from "../src/utils/jwt.js";
 import { appendBall, ensureDemoMatch, releaseLease } from "../src/services/matchService.js";
@@ -17,7 +21,7 @@ let replica, uri, env, api, admin, fan;
 const single = () => ({ batRuns: 1, extras: 0, extraType: "none", isWicket: false });
 
 beforeAll(async () => {
-  replica = await MongoMemoryReplSet.create({ replSet: { count: 1, args: ["--nounixsocket"] } });
+  replica = await MongoMemoryReplSet.create({ replSet: { count: 1, args: process.platform === "win32" ? [] : ["--nounixsocket"] } });
   uri = replica.getUri("phase3_test");
   env = readEnv({ NODE_ENV: "test", MONGODB_URI: uri, JWT_SECRET: randomBytes(32).toString("hex") });
   await connectDatabase(uri);
@@ -30,6 +34,7 @@ beforeAll(async () => {
 }, 180000);
 
 beforeEach(async () => {
+  await Commentary.deleteMany({});
   await Ball.deleteMany({});
   await Match.deleteMany({});
   await ensureDemoMatch(1);
@@ -103,6 +108,36 @@ test("admin only simulation commits exactly one delivery", async () => {
   expect(res.body.ball.seq).toBe(1);
   expect(await Ball.countDocuments()).toBe(1);
   await api.post("/api/matches/unknown/simulate").set("Authorization", "Bearer " + admin).expect(404);
+});
+
+test("the real feed publishes committed simulator and admin balls, skips aborted writes and replays from MongoDB", async () => {
+  const server = createServer(createApp(env));
+  const feed = attachMatchFeed(server, { origin: env.CLIENT_ORIGIN });
+  const simulator = createSimulator({ intervalMs: 60000, generate: single });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const url = "ws://127.0.0.1:" + server.address().port + "/ws?matchId=demo&since=";
+  try {
+    const ws = new WebSocket(url + "0");
+    const next = async socket => JSON.parse((await once(socket, "message"))[0]);
+    expect(await next(ws)).toEqual({ type: "ready", since: 0 });
+    const automatic = next(ws);
+    await simulator.start();
+    expect((await automatic).ball.seq).toBe(1);
+    expect(await Ball.exists({ matchId: "demo", seq: 1 })).toBeTruthy();
+    await simulator.stop();
+    const adminFrame = next(ws);
+    await expect(appendBall("demo", { generate: () => ({ ...single(), batRuns: -1 }) })).rejects.toThrow();
+    const response = await request(server).post("/api/matches/demo/simulate")
+      .set("Authorization", "Bearer " + admin).expect(200);
+    expect((await adminFrame).ball).toEqual(response.body.ball);
+    const replay = new WebSocket(url + "1");
+    expect((await next(replay)).ball).toEqual(response.body.ball);
+  } finally {
+    await simulator.stop();
+    await feed.close();
+    await new Promise(resolve => server.close(resolve));
+  }
 });
 
 test("two simulator instances and repeated starts produce one stream at default cadence; stop and reconnect resume", async () => {

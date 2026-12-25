@@ -1,0 +1,8 @@
+# Use this workspace to collaborate
+workspace:
+  id: 5855e737-b038-4588-8f2d-a3569bd5b6f3
+
+localResources:
+  collections:
+    - ../docs/Krikbuzz Live Phase 2
+    - ../docs/Krikbuzz Live Phase 3

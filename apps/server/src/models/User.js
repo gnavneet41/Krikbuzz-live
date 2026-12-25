@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 
 const userSchema = new mongoose.Schema({
+  chatWindow: { type: new mongoose.Schema({ times: [Date], retryAfter: Number }, { _id: false }), select: false },
   email: { type: String, required: true, unique: true, lowercase: true, trim: true, maxlength: 254 },
   name: { type: String, required: true, trim: true, minlength: 1, maxlength: 80 },
   passwordHash: { type: String, required: true, select: false },

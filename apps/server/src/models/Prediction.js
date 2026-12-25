@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { buckets } from "@krikbuzz/shared/predictions.js";
 import { matchIdField, positiveInt } from "./fields.js";
 
 const schema = new mongoose.Schema({
@@ -6,7 +7,7 @@ const schema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
   innings: positiveInt(),
   over: positiveInt(),
-  bucket: { type: String, enum: ["0-5", "6-10", "11+"], required: true },
+  bucket: { type: String, enum: buckets, required: true },
   points: { type: Number, enum: [0, 3, 10], default: 0 },
   status: { type: String, enum: ["pending", "settled", "void"], default: "pending" }
 }, { timestamps: true });

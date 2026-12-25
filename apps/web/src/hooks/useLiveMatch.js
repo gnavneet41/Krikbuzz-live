@@ -1,133 +1,128 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useWebSocket } from "./useWebSocket.js";
+import { API_BASE, requestJson } from "../services/matchApi.js";
 
-const API_BASE = (
-  import.meta.env.VITE_API_URL ||
-  "http://localhost:5000/api"
-).replace(/\/+$/, "");
-
-const POLL_MS = 2000;
 const RECENT_LIMIT = 8;
 
-async function getJson(path, signal) {
-  const response = await fetch(API_BASE + path, {
-    signal,
-    cache: "no-store"
-  });
-
-  if (!response.ok) {
-    throw new Error("Match API HTTP " + response.status);
-  }
-
-  return response.json();
-}
-
 export function useLiveMatch() {
-  const [state, setState] = useState({
-    match: null,
-    balls: [],
-    status: "loading",
-    waiting: false
-  });
-
-  useEffect(() => {
-    let active = true;
-    let timer;
-    let controller;
-
-    async function refresh() {
-      controller = new AbortController();
-
-      const timeout = setTimeout(
-        () => controller.abort(),
-        8000
-      );
-
-      try {
-        const { matches } = await getJson(
-          "/matches",
-          controller.signal
-        );
-
-        const match = matches.find(
-          item => item.matchId === "demo"
-        );
-
-        if (!match) {
-          if (active) {
-            setState({
-              match: null,
-              balls: [],
-              status: "empty",
-              waiting: false
-            });
-          }
-
-          return;
-        }
-
-        const since = Math.max(
-          0,
-          match.lastSeq - RECENT_LIMIT
-        );
-
-        const { balls } = await getJson(
-          "/matches/demo/balls?since=" +
-            since +
-            "&limit=" +
-            RECENT_LIMIT,
-          controller.signal
-        );
-
-        // Keep deliveries consistent with the scoreboard.
-        const recent = balls.filter(
-          ball => ball.seq <= match.lastSeq
-        );
-
-        const checkedAt = performance.now();
-
-        if (active) {
-          setState(previous => {
-            const progressAt =
-              previous.match?.lastSeq === match.lastSeq
-                ? previous.progressAt ?? checkedAt
-                : checkedAt;
-
-            return {
-              match,
-              balls: recent,
-              status: "ready",
-              progressAt,
-              waiting:
-                match.lastSeq === 0 ||
-                checkedAt - progressAt > 10000
-            };
-          });
-        }
-
-      } catch {
-        if (active) {
-          setState(previous => ({
-            ...previous,
-            status: "error"
-          }));
-        }
-      } finally {
-        clearTimeout(timeout);
-
-        if (active) {
-          timer = setTimeout(refresh, POLL_MS);
-        }
+  const cursor = useRef(0);
+  const [generation, setGeneration] = useState(0);
+  const [state, setState] = useState({ match: null, balls: [], status: "loading" });
+  const [idleAtSeq, setIdleAtSeq] = useState(null);
+  const [board, setBoard] = useState(null);
+  const [readyCount, setReadyCount] = useState(0);
+  const [messages, setMessages] = useState([]);
+  const [lines, setLines] = useState([]);
+  const mergeLines = useCallback(incoming => {
+    setLines(previous => {
+      const unique = new Map(previous.map(line => [line.seq, line]));
+      for (const line of incoming) {
+        const old = unique.get(line.seq);
+        if (old?.status === "ready" && line.status === "pending") continue;
+        unique.set(line.seq, line);
       }
-    }
-
-    refresh();
-
-    return () => {
-      active = false;
-      clearTimeout(timer);
-      controller?.abort();
-    };
+      return [...unique.values()].sort((a, b) => b.seq - a.seq).slice(0, 20);
+    });
+  }, []);
+  const mergeChat = useCallback(incoming => {
+    setMessages(previous => {
+      const unique = new Map(previous.map(row => [row.id, row]));
+      for (const row of incoming) unique.set(row.id, row);
+      return [...unique.values()].sort((a, b) =>
+        a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).slice(-50);
+    });
   }, []);
 
-  return state;
+  useEffect(() => {
+    let active = true, timer, controller;
+    async function load() {
+      controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      try {
+        const { matches } = await requestJson("/matches", { signal: controller.signal });
+        const match = matches.find(item => item.matchId === "demo");
+        if (!active) return;
+        if (!match) {
+          setState({ match: null, balls: [], status: "empty" });
+          timer = setTimeout(load, 2000);
+          return;
+        }
+        const since = Math.max(0, match.lastSeq - RECENT_LIMIT);
+        const { balls } = await requestJson("/matches/demo/balls?since=" + since + "&limit=" + RECENT_LIMIT, { signal: controller.signal });
+        if (!active) return;
+        cursor.current = match.lastSeq;
+        setState({ match, balls: balls.filter(ball => ball.seq <= match.lastSeq), status: "ready" });
+      } catch {
+        if (active) {
+          setState(previous => ({ ...previous, status: "error" }));
+          timer = setTimeout(load, 2000);
+        }
+      } finally { clearTimeout(timeout); }
+    }
+    load();
+    return () => { active = false; clearTimeout(timer); controller?.abort(); };
+  }, [generation]);
+
+  const getUrl = useCallback(() => {
+    const url = new URL("/ws", new URL(API_BASE, window.location.href));
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    url.search = new URLSearchParams({ matchId: "demo", since: cursor.current });
+    return url.href;
+  }, []);
+
+  const onFrame = useCallback(frame => {
+    if (frame.type === "commentary" && frame.line?.matchId === "demo") {
+      mergeLines([frame.line]);
+      return;
+    }
+    if (frame.type === "chat" && frame.message?.matchId === "demo") {
+      mergeChat([frame.message]);
+      return;
+    }
+    if (frame.type === "ready" && frame.since === cursor.current) {
+      setReadyCount(value => value + 1);
+      return;
+    }
+    if (frame.type === "leaderboard" && frame.matchId === "demo" && Number.isSafeInteger(frame.seq) && Array.isArray(frame.entries)) {
+      setBoard(previous => previous && previous.seq > frame.seq ? previous : frame);
+      return;
+    }
+    const ball = frame.ball;
+    if (frame.type !== "ball" || ball?.matchId !== "demo" || !Number.isSafeInteger(ball.seq) || ball.seq < 1) {
+      throw new Error("Invalid feed frame");
+    }
+    if (ball.seq <= cursor.current) return;
+    if (ball.seq !== cursor.current + 1) throw new Error("Missing delivery");
+    cursor.current = ball.seq;
+    const badge = ball.isWicket ? "W" : ball.extraType !== "none" ? ball.extraType : String(ball.runs);
+    mergeLines([{ matchId: ball.matchId, innings: ball.innings, over: ball.over, seq: ball.seq, badge,
+      status: "pending", source: "fallback", text: (ball.isWicket ? "Wicket" : ball.runs === 0 ? "Dot ball" : ball.runs + (ball.runs === 1 ? " run" : " runs")) +
+        (ball.extraType && ball.extraType !== "none" ? " (" + ball.extraType + ")" : "") +
+        ". The score is " + ball.totalRuns + "/" + ball.wickets + "." }]);
+    setState(previous => ({
+      ...previous,
+      match: { ...previous.match, lastSeq: ball.seq, innings: ball.innings,
+        inningsInGame: (ball.innings - 1) % 2 + 1, gameNumber: Math.ceil(ball.innings / 2),
+        totalRuns: ball.totalRuns, wickets: ball.wickets, legalBalls: ball.legalBalls,
+        overs: ball.overs, runRate: ball.runRate, target: ball.target, freeHit: ball.nextFreeHit,
+        inningsComplete: ball.inningsComplete, endReason: ball.endReason,
+        overRuns: ball.overComplete ? 0 : ball.overRuns, overStarted: !ball.overComplete,
+        updatedAt: ball.updatedAt },
+      balls: [...previous.balls, ball].slice(-RECENT_LIMIT)
+    }));
+  }, [mergeChat, mergeLines]);
+
+  const onReset = useCallback(() => {
+    setBoard(null);
+    setState(previous => ({ ...previous, status: "loading" }));
+    setGeneration(previous => previous + 1);
+  }, []);
+  const connection = useWebSocket({ enabled: state.status === "ready", getUrl, onFrame, onReset });
+  const seq = state.match?.lastSeq;
+  useEffect(() => {
+    if (seq == null) return;
+    const timer = setTimeout(() => setIdleAtSeq(seq), 10000);
+    return () => clearTimeout(timer);
+  }, [seq]);
+  return { ...state, connection, board, readyCount, messages, mergeChat, lines, mergeLines, waiting: seq === 0 || seq === idleAtSeq };
 }
