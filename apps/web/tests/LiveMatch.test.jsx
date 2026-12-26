@@ -1,3 +1,4 @@
+import { openingCard } from "@krikbuzz/shared/playerRecords.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import {
@@ -46,6 +47,7 @@ const json = (body, status = 200) =>
 
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -54,6 +56,9 @@ afterEach(() => {
 let sockets;
 beforeEach(() => {
   sockets = [];
+  vi.stubGlobal("scrollTo",vi.fn());
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open",""); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); this.dispatchEvent(new Event("close")); };
   vi.stubGlobal("WebSocket", class {
     constructor(url) { this.url = url; sockets.push(this); }
     close(code = 1000) { this.onclose?.({ code }); }
@@ -66,7 +71,7 @@ function stub(matchData, balls = [ball]) {
     if (url.endsWith("/leaderboard")) return json({ matchId: "demo", seq: 6, entries: [] });
     if (url.endsWith("/chat")) return json({ messages: [] });
     if (url.endsWith("/commentary")) return json({ lines: [] });
-    if (url.endsWith("/health")) {
+    if (url.endsWith("/health?details=1")) {
       return json({
         status: "ok",
         database: "connected"
@@ -100,7 +105,7 @@ test("homepage renders live scoreboard", async () => {
     screen.getByText("Latest sequence #6")
   ).toBeTruthy();
 
-  expect(screen.getByText("4")).toBeTruthy();
+  expect(screen.getByText("4", {selector:"li p"})).toBeTruthy();
 
   await screen.findByText(
     "API online · Database connected"
@@ -125,6 +130,7 @@ test("renders sequence-linked fallback commentary and the verified answer", asyn
   } }));
   expect(screen.getAllByText("Ball #6")).toHaveLength(1);
   expect(screen.getByText("Verified line.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:/Ask Krik AI/}));
   fireEvent.change(screen.getByLabelText("Match question"), { target: { value: "What is the score?" } });
   fireEvent.click(screen.getByRole("button", { name: "Ask" }));
   await screen.findByText("The score is 12/1. (Innings 1, sequence #6)");
@@ -184,7 +190,7 @@ test("applies live and replay frames once and resumes gaps from the contiguous c
   });
   expect(screen.getByText("18/1")).toBeTruthy();
   expect(screen.getAllByRole("listitem")).toHaveLength(4);
-  expect(fetchMock.mock.calls.filter(([url]) => !/\/(leaderboard|chat|commentary|intelligence)$/.test(url))).toHaveLength(2);
+  expect(fetchMock.mock.calls.filter(([url]) => !/\/(leaderboard|chat|commentary|intelligence)$/.test(url))).toHaveLength(3);
 });
 
 test("consecutive failures back off with jitter and unmount cancels the pending reconnect", async () => {
@@ -279,4 +285,119 @@ test("detects when delivery sequence stops progressing", async () => {
   expect(
     screen.getByText("Waiting for new deliveries…")
   ).toBeTruthy();
+});
+
+test("recovers a missing delivery over REST before opening the next socket", async () => {
+  vi.useFakeTimers();
+  const fallback = stub([match()]);
+  const nextBall = {...ball,matchId:"demo",seq:7,totalRuns:16,wickets:1,legalBalls:7,overs:"1.1",runRate:13};
+  vi.stubGlobal("fetch", (url, options) => url.endsWith("since=6&limit=100") ? json({balls:[nextBall]}) : fallback(url,options));
+  render(<LiveMatch/>);
+  await act(async () => {await vi.advanceTimersByTimeAsync(0);});
+  act(() => sockets[0].receive({type:"ball",ball:{...nextBall,seq:8}}));
+  await act(async () => {await vi.advanceTimersByTimeAsync(501);});
+  expect(sockets.at(-1).url).toMatch(/since=7$/);
+  expect(screen.getByText("16/1")).toBeTruthy();
+  act(() => window.dispatchEvent(new Event("offline")));
+  expect(screen.getByText("Offline")).toBeTruthy();
+  act(() => window.dispatchEvent(new Event("online")));
+  expect(sockets.at(-1).url).toMatch(/since=7$/);
+});
+
+test.each(["admin","fan"])("restores a %s session and shows the appropriate simulator controls", async role => {
+  sessionStorage.setItem("krikbuzz.session","fixture");
+  const fallback = stub([match()]);
+  vi.stubGlobal("fetch",(url,options) => url.endsWith("/me") ? json({user:{id:"test",name:"Test fan",role}}) : fallback(url,options));
+  render(<LiveMatch/>);
+  await screen.findByRole("button",{name:"Sign out"});
+  expect(!!screen.queryByRole("button",{name:"Simulate one delivery"})).toBe(role === "admin");
+});
+
+test("signup reports duplicate email and supports password visibility",async () => {
+  const fallback=stub([match()]);
+  vi.stubGlobal("fetch",(url,options)=>url.endsWith("/signup") ? json({error:"Email already registered"},409) : fallback(url,options));
+  render(<LiveMatch/>);
+  await screen.findByText("12/1");
+  fireEvent.click(screen.getByRole("button",{name:"Register as a fan"}));
+  for (const [label,value] of [["Name","Ravi"],["Email","ravi@example.test"],["Password","test-password"]]) {
+    fireEvent.change(screen.getByLabelText(label),{target:{value}});
+  }
+  fireEvent.click(screen.getByRole("button",{name:"Show password"}));
+  expect(screen.getByLabelText("Password").type).toBe("text");
+  fireEvent.click(screen.getByRole("button",{name:"Create account"}));
+  await screen.findByRole("alert",{});
+  expect(screen.getByText("Email already registered")).toBeTruthy();
+});
+
+test("shows moderation feedback and retains a rejected draft",async () => {
+  sessionStorage.setItem("krikbuzz.session","fixture");
+  const fallback=stub([match()]);
+  vi.stubGlobal("fetch",(url,options)=>url.endsWith("/me") ? json({user:{id:"1",role:"fan",name:"Fan"}}) :
+    url.endsWith("/chat") && options.method === "POST" ? json({error:"Moderation blocked"},422) : fallback(url,options));
+  render(<LiveMatch/>);
+  const composer=await screen.findByLabelText("Message");
+  fireEvent.change(composer,{target:{value:"Please review"}});
+  fireEvent.click(screen.getByRole("button",{name:"Send message"}));
+  await screen.findByText(/Message blocked by moderation/);
+  expect(composer.value).toBe("Please review");
+  expect(screen.queryByRole("list",{name:"Recent chat messages"})).toBeNull();
+});
+
+test("retains unsupported questions for editing and retries",async () => {
+  const fallback=stub([match()]);
+  vi.stubGlobal("fetch",(url,options)=>url.endsWith("/ask") ? json({error:"Question unsupported"},422) : fallback(url,options));
+  render(<LiveMatch/>);
+  await screen.findByRole("button",{name:/Ask Krik AI/}).then(button=>fireEvent.click(button));
+  const input=await screen.findByLabelText("Match question");
+  fireEvent.change(input,{target:{value:"Who is the captain?"}});
+  fireEvent.click(screen.getByRole("button",{name:"Ask"}));
+  await screen.findByText("Question unsupported");
+  expect(input.value).toBe("Who is the captain?");
+  expect(screen.getByRole("button",{name:"Retry question"})).toBeTruthy();
+});
+
+test("fan can correct a failed login by registering and then sign out",async () => {
+  const fallback=stub([match()]);
+  vi.stubGlobal("fetch",(url,options)=>{
+    if(url.endsWith("/login")) return json({error:"Invalid credentials"},401);
+    if(url.endsWith("/signup")) return json({token:"fixture",user:{id:"42",name:"Ravi",role:"fan"}},201);
+    return fallback(url,options);
+  });
+  render(<LiveMatch/>);
+  await screen.findByText("12/1");
+  fireEvent.change(screen.getByLabelText("Email"),{target:{value:"ravi@example.test"}});
+  fireEvent.change(screen.getByLabelText("Password"),{target:{value:"test-password"}});
+  fireEvent.click(screen.getByRole("button",{name:"Sign in"}));
+  await screen.findByText("Invalid credentials");
+  fireEvent.click(screen.getByRole("button",{name:"Register as a fan"}));
+  fireEvent.change(screen.getByLabelText("Name"),{target:{value:"Ravi"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create account"}));
+  fireEvent.click(await screen.findByRole("button",{name:"Sign out"}));
+  expect(sessionStorage.getItem("krikbuzz.session")).toBeNull();
+});
+
+test("named scorecard applies a committed boundary and survives duplicate replay",async () => {
+  const card=openingCard(1);
+  vi.stubGlobal("fetch",stub([match({fixtureName:"India vs New Zealand",playerCard:card,lastSeq:0,legalBalls:0,totalRuns:0,wickets:0})],[]));
+  render(<LiveMatch/>);
+  await screen.findByText("India vs New Zealand");
+  const frame={type:"ball",seq:1,ball:{...ball,seq:1,matchId:"demo",striker:"Rohit Sharma",bowler:"Trent Boult",
+    totalRuns:4,wickets:0,legalBalls:1,overs:"0.1",runRate:24}};
+  act(()=>{sockets[0].receive(frame);sockets[0].receive(frame);});
+  fireEvent.click(screen.getByRole("button",{name:"Scorecard & insights"}));
+  const row=screen.getByText("Rohit Sharma",{selector:"th"}).closest("tr");
+  expect(Array.from(row.querySelectorAll("td"),cell=>cell.textContent)).toEqual(["4","1","400.0","1","0"]);
+});
+
+test("opens a dedicated account screen and keeps the match socket alive", async () => {
+  vi.stubGlobal("fetch",stub([match()]));
+  render(<LiveMatch/>);
+  await screen.findByText("12/1");
+  const active = sockets[0];
+  window.history.replaceState(null,"","#account");
+  act(()=>window.dispatchEvent(new HashChangeEvent("hashchange")));
+  expect(screen.getByRole("heading",{name:"Fan clubhouse"})).toBeTruthy();
+  expect(screen.getByRole("button",{name:"Sign in"})).toBeTruthy();
+  expect(sockets).toEqual([active]);
+  window.history.replaceState(null,"",window.location.pathname);
 });

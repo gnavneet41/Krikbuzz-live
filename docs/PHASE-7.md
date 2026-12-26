@@ -81,4 +81,10 @@ The final Node 24 regression run passed 64 server and 15 frontend tests (79 tota
 
 ## Player tracking approval
 
+### December 25 verification
+
+All 79 tests passed again (64 server, 15 web), along with lint and the production build. The isolated two-process smoke test recorded intervals of 2478 and 2507 milliseconds and recovered after graceful and abrupt restarts. After starting the local API, the chart total matched the stored 129 runs at sequence 13159. The live Ask endpoint successfully classified “Match summary” and returned innings 108 at 129/4 after 10.4 overs, sequence 13160.
+
+### Proposed engine extension
+
 The stored balls carry innings totals, wickets and extras. There are no batter, non-striker or bowler identities, dismissal types or partnership records. Player tracking would require roster and lineup data, persistent striker and non-striker state, bowler selection and over changes, dismissal attribution, batting-order progression and delivery-level player references written atomically with each score. A versioned rollout could start at a new innings and leave earlier deliveries explicitly unattributed. Implementation requires approval.

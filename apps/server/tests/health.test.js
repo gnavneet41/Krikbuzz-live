@@ -6,8 +6,12 @@ import { readEnv } from "../src/config/env.js";
 const env = readEnv({});
 const api = request(createApp(env));
 
+test("healthy response matches the public contract", async () => {
+  await api.get("/api/health").expect(200, { status: "ok" });
+});
+
 test("health reports disabled storage explicitly", async () => {
-  await api.get("/api/health").set("Origin", env.CLIENT_ORIGIN)
+  await api.get("/api/health?details=1").set("Origin", env.CLIENT_ORIGIN)
     .expect("Access-Control-Allow-Origin", env.CLIENT_ORIGIN)
     .expect(200, { status: "ok", database: "disabled" });
 });

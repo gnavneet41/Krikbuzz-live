@@ -10,6 +10,8 @@ import { databaseStatus } from "../config/database.js";
 import { ApiError } from "../utils/ApiError.js";
 import { recentChat, sendChat } from "../services/chatService.js";
 import { askMatch } from "../services/matchAi.js";
+import { Ball } from "../models/Ball.js";
+import { Prediction } from "../models/Prediction.js";
 import { Commentary } from "../models/Commentary.js";
 import { Match } from "../models/Match.js";
 import { statsAt } from "../services/inningsStats.js";
@@ -31,9 +33,16 @@ export function matchRoutes(env) {
   router.get("/:id/commentary", async (req, res) => {
     const matchId = req.params.id;
     if (!await Match.exists({ matchId })) throw new ApiError(404, "Match not found", "MATCH_NOT_FOUND");
-    const lines = await Commentary.find({ matchId, text: { $type: "string" } }, "matchId innings over seq badge status source text fallbackReason summary -_id")
+    const before = req.query.before;
+    if (before !== undefined && (typeof before !== "string" || !/^\d+$/.test(before) || !Number.isSafeInteger(Number(before)))) {
+      throw new ApiError(400, "Invalid commentary cursor", "INVALID_INPUT");
+    }
+    const cursor = before === undefined ? {} : { seq: { $lt: Number(before) } };
+    const lines = await Commentary.find({ matchId, ...cursor, text: { $type: "string" } }, "matchId innings over seq badge status source text fallbackReason summary -_id")
       .sort({ seq: -1 }).limit(20).lean();
-    res.json({ lines });
+    const deliveries = await Ball.find({ matchId, seq: { $in: lines.map(line => line.seq) } }, "seq ball runs extras inningsComplete").lean();
+    const bySeq = new Map(deliveries.map(({seq, ball, runs, extras, inningsComplete}) => [seq, {ball, runs, extras, inningsComplete}]));
+    res.json({ lines: lines.map(line => ({ ...line, ...bySeq.get(line.seq) })) });
   });
   router.get("/:id/intelligence", async (req, res) => {
     const match = await Match.findOne({ matchId: req.params.id }).lean();
@@ -44,10 +53,12 @@ export function matchRoutes(env) {
   router.get("/:id/chat", async (req, res) => {
     res.json({ messages: await recentChat(req.params.id) });
   });
-  router.post("/:id/chat", authenticate(env), validate(z.strictObject({
-    message: z.string().max(300).trim().min(1).refine(text =>
-      /[^\p{White_Space}\p{Cf}]/u.test(text) && !/[\p{Cc}]/u.test(text.replaceAll("\n", "")))
-  })), async (req, res) => {
+  const chatText = z.string().max(300).trim().min(1).refine(text =>
+      /[^\p{White_Space}\p{Cf}]/u.test(text) && !/[\p{Cc}]/u.test(text.replaceAll("\n", "")));
+  router.post("/:id/chat", authenticate(env), validate(z.union([
+    z.strictObject({ text: chatText }).transform(({ text }) => ({ message: text })),
+    z.strictObject({ message: chatText })
+  ])), async (req, res) => {
     const result = await sendChat(req.params.id, req.user, req.body.message, env);
     if (result.retryAfter) {
       return res.set("Retry-After", String(result.retryAfter)).status(429).json({
@@ -55,6 +66,14 @@ export function matchRoutes(env) {
       });
     }
     res.status(201).json(result);
+  });
+  router.get("/:id/predictions", authenticate(env), authorize("fan"), async (req, res) => {
+    const predictions = await Prediction.find({matchId:req.params.id,userId:req.user.id}, "innings over bucket status points -_id")
+      .sort({innings:-1, over:-1}).limit(40).lean();
+    const targets = predictions.filter(row => row.status === "settled").map(({innings,over}) => ({innings,over}));
+    const balls = targets.length ? await Ball.find({matchId:req.params.id,overComplete:true,$or:targets}, "innings over overRuns").lean() : [];
+    const totals = new Map(balls.map(ball => [ball.innings+"/"+ball.over, ball.overRuns]));
+    res.json({predictions: predictions.map(row => ({...row,actualRuns:totals.get(row.innings+"/"+row.over) ?? null}))});
   });
   router.post("/:id/predictions", authenticate(env), authorize("fan"), validate(z.strictObject({
     innings: z.int().positive(), over: z.int().positive(), bucket: z.enum(buckets)

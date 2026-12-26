@@ -42,7 +42,7 @@ test("renders connected API status", async () => {
     (
       import.meta.env.VITE_API_URL ||
       "http://localhost:5000/api"
-    ) + "/health",
+    ) + "/health?details=1",
     expect.objectContaining({
       signal: expect.any(AbortSignal)
     })

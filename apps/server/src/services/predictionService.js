@@ -63,7 +63,7 @@ export async function leaderboardPage(matchId, seq, session, offset = 0) {
   const rows = await LeaderboardEntry.find({ matchId }).sort({ points: -1, userId: 1 })
     .skip(offset).limit(51).session(session).populate({ path: "userId", select: "name" }).lean();
   return { matchId, seq, hasMore: rows.length > 50, entries: rows.slice(0, 50).map((row, i) => ({
-    rank: offset + i + 1, name: row.userId?.name ?? "Former fan", points: row.points, settled: row.settled
+    rank: offset + i + 1, userId: row.userId?._id?.toString(), name: row.userId?.name ?? "Former fan", points: row.points, settled: row.settled
   })) };
 }
 

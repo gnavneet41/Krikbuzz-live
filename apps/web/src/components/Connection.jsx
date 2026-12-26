@@ -1,7 +1,7 @@
 
 import { useEffect, useState } from "react";
 
-const base = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+import { API_BASE as base } from "../services/matchApi.js";
 
 export default function Connection() {
   const [attempt, setAttempt] = useState(0);
@@ -13,7 +13,7 @@ export default function Connection() {
     let active = true;
     async function check() {
       try {
-        const res = await fetch(base + "/health", { signal: controller.signal, cache: "no-store" });
+        const res = await fetch(base + "/health?details=1", { signal: controller.signal, cache: "no-store" });
         const data = await res.json();
         if (active) {
           if (res.status === 503) setMessage("API online · Database disconnected");

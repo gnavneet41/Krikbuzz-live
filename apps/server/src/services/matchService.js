@@ -1,3 +1,4 @@
+import { openingCard, participants, recordDelivery } from "@krikbuzz/shared/playerRecords.js";
 import mongoose from "mongoose";
 import { EventEmitter } from "node:events";
 import { Match } from "../models/Match.js";
@@ -17,7 +18,12 @@ export const deliveryEvents = new EventEmitter();
 export function serializeMatch(match) {
   const { matchId, innings, lastSeq, totalRuns, wickets, legalBalls, overRuns,
     overStarted, oversPerInnings, freeHit, target, inningsComplete, endReason, createdAt, updatedAt } = match;
-  return { matchId, status: "live", innings, gameNumber: Math.ceil(innings / 2),
+  const players = matchId === DEMO_MATCH_ID ? {
+    fixtureName: "India vs New Zealand",
+    playerCard: match.playerCard ?? (lastSeq === 0 ? openingCard(innings) : null),
+    firstInningsCard: match.firstInningsCard ?? null
+  } : {};
+  return { ...players, matchId, status: "live", innings, gameNumber: Math.ceil(innings / 2),
     inningsInGame: (innings - 1) % 2 + 1, lastSeq, totalRuns, wickets,
     legalBalls, overs: formatOvers(legalBalls), runRate: runRate(totalRuns, legalBalls),
     overRuns, overStarted, oversPerInnings, freeHit, target, inningsComplete, endReason, createdAt, updatedAt };
@@ -50,10 +56,12 @@ export async function getBalls(matchId, since, limit) {
   const match = await Match.findOne({ matchId }).lean();
   if (!match) throw new ApiError(404, "Match not found", "MATCH_NOT_FOUND");
   // Capture a committed upper bound, so newer deliveries do not change this page.
-  const docs = await Ball.find({ matchId, seq: { $gt: since, $lte: match.lastSeq } })
-    .sort({ seq: 1 }).limit(limit + 1).lean();
-  const hasMore = docs.length > limit;
-  const balls = docs.slice(0, limit).map(serializeBall);
+  const query = Ball.find({ matchId, seq: { $gt: since, $lte: match.lastSeq } })
+    .sort({ seq: 1 }).lean();
+  if (limit !== undefined) query.limit(limit + 1);
+  const docs = await query;
+  const hasMore = limit !== undefined && docs.length > limit;
+  const balls = (hasMore ? docs.slice(0, limit) : docs).map(serializeBall);
   return { matchId, balls, lastSeq: match.lastSeq, nextSince: balls.at(-1)?.seq ?? since, hasMore };
 }
 
@@ -83,6 +91,15 @@ export async function appendBall(matchId, { owner, generate = generateBall } = {
 
     const current = prepareInnings(match);
     const { delivery, state } = calculateDelivery(current, generate(current));
+    if (matchId === DEMO_MATCH_ID) {
+      const newInnings = current.innings !== match.innings;
+      const card = newInnings || match.lastSeq === 0 ? openingCard(current.innings) : match.playerCard;
+      if (card) {
+        Object.assign(delivery, participants(card, delivery.over));
+        state.playerCard = recordDelivery(card, delivery);
+      }
+      if (newInnings) state.firstInningsCard = current.innings % 2 === 0 ? match.playerCard ?? null : null;
+    }
     const [ball] = await Ball.create([delivery], { session });
     const line = initialLine(delivery);
     if (delivery.overComplete || delivery.inningsComplete) {

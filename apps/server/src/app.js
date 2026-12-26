@@ -14,7 +14,7 @@ export function createApp(env) {
     const database = env.MONGODB_URI ? databaseStatus() : "disabled";
     const ok = database !== "disconnected";
     res.set("Cache-Control", "no-store").status(ok ? 200 : 503).json({
-      status: ok ? "ok" : "degraded", database
+      status: ok ? "ok" : "degraded", ...(!ok || req.query.details === "1" ? { database } : {})
     });
   });
   app.use(express.json({ limit: "16kb" }));

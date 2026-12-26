@@ -24,7 +24,7 @@ export default [
     }
   },
   {
-    files: ["src/components/Leaderboard.jsx", "src/components/PredictionControls.jsx", "src/components/FanChat.jsx", "src/components/MatchInsights.jsx", "src/components/InningsIntelligence.jsx"],
+    files: ["src/components/PlayerScorecard.jsx","src/components/AccountForm.jsx","src/components/AdminControls.jsx","src/components/LiveScoreboard.jsx","src/components/AskTheMatch.jsx","src/components/Leaderboard.jsx", "src/components/PredictionControls.jsx", "src/components/FanChat.jsx", "src/components/MatchInsights.jsx", "src/components/InningsIntelligence.jsx"],
     // React 19 function components no longer run propTypes checks.
     rules: { "react/prop-types": "off" }
   }

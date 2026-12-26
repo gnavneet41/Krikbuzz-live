@@ -100,6 +100,15 @@ test("GET match and paginated replay return committed ordered snapshots", async 
   }
 });
 
+test("replay without a limit returns every committed sequence beyond 1000", async () => {
+  const { ball } = await appendBall("demo", { generate: single });
+  await Ball.insertMany(Array.from({ length: 1001 }, (_, i) => ({ ...ball, seq: i + 2 })));
+  await Match.updateOne({ matchId: "demo" }, { $set: { lastSeq: 1002 } });
+  const { body } = await api.get("/api/matches/demo/balls?since=1").expect(200);
+  expect(body.balls.map(row => row.seq)).toEqual(Array.from({ length: 1001 }, (_, i) => i + 2));
+  expect(body.hasMore).toBe(false);
+});
+
 test("admin only simulation commits exactly one delivery", async () => {
   await api.post("/api/matches/demo/simulate").expect(401);
   await api.post("/api/matches/demo/simulate").set("Authorization", "Bearer " + fan).expect(403);

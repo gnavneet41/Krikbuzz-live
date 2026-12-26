@@ -34,7 +34,7 @@ export function attachMatchFeed(server, { origin, events = deliveryEvents, store
   }
 
   function deliver(client, ball) {
-    if (!send(client, { type: "ball", ball })) return false;
+    if (!send(client, { type: "ball", seq: ball.seq, ball })) return false;
     client.cursor = ball.seq;
     return true;
   }

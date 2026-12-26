@@ -19,7 +19,7 @@ export async function matches(req, res) {
 
 export async function balls(req, res) {
   const since = integerQuery(req.query.since, 0, 0, Number.MAX_SAFE_INTEGER);
-  const limit = integerQuery(req.query.limit, 1000, 1, 1000);
+  const limit = integerQuery(req.query.limit, undefined, 1, 1000);
   res.json(await getBalls(req.params.id, since, limit));
 }
 

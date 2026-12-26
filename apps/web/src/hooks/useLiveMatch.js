@@ -1,3 +1,4 @@
+import { openingCard, recordDelivery } from "@krikbuzz/shared/playerRecords.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useWebSocket } from "./useWebSocket.js";
 import { API_BASE, requestJson } from "../services/matchApi.js";
@@ -19,7 +20,7 @@ export function useLiveMatch() {
       for (const line of incoming) {
         const old = unique.get(line.seq);
         if (old?.status === "ready" && line.status === "pending") continue;
-        unique.set(line.seq, line);
+        unique.set(line.seq, { ...old, ...line });
       }
       return [...unique.values()].sort((a, b) => b.seq - a.seq).slice(0, 20);
     });
@@ -91,17 +92,23 @@ export function useLiveMatch() {
     if (frame.type !== "ball" || ball?.matchId !== "demo" || !Number.isSafeInteger(ball.seq) || ball.seq < 1) {
       throw new Error("Invalid feed frame");
     }
+    if (frame.seq != null && frame.seq !== ball.seq) throw new Error("Delivery sequence mismatch");
     if (ball.seq <= cursor.current) return;
     if (ball.seq !== cursor.current + 1) throw new Error("Missing delivery");
     cursor.current = ball.seq;
     const badge = ball.isWicket ? "W" : ball.extraType !== "none" ? ball.extraType : String(ball.runs);
-    mergeLines([{ matchId: ball.matchId, innings: ball.innings, over: ball.over, seq: ball.seq, badge,
+    mergeLines([{ matchId: ball.matchId, innings: ball.innings, over: ball.over, ball:ball.ball, runs:ball.runs, extras:ball.extras, inningsComplete:ball.inningsComplete, seq: ball.seq, badge,
       status: "pending", source: "fallback", text: (ball.isWicket ? "Wicket" : ball.runs === 0 ? "Dot ball" : ball.runs + (ball.runs === 1 ? " run" : " runs")) +
         (ball.extraType && ball.extraType !== "none" ? " (" + ball.extraType + ")" : "") +
         ". The score is " + ball.totalRuns + "/" + ball.wickets + "." }]);
-    setState(previous => ({
+    setState(previous => {
+      const newInnings = ball.innings !== previous.match.innings;
+      const card = newInnings ? openingCard(ball.innings) : previous.match.playerCard;
+      const playerCard = ball.striker && card ? recordDelivery(card, ball) : null;
+      const firstInningsCard = newInnings ? (ball.innings % 2 ? null : previous.match.playerCard) : previous.match.firstInningsCard;
+      return {
       ...previous,
-      match: { ...previous.match, lastSeq: ball.seq, innings: ball.innings,
+      match: { ...previous.match, playerCard, firstInningsCard, lastSeq: ball.seq, innings: ball.innings,
         inningsInGame: (ball.innings - 1) % 2 + 1, gameNumber: Math.ceil(ball.innings / 2),
         totalRuns: ball.totalRuns, wickets: ball.wickets, legalBalls: ball.legalBalls,
         overs: ball.overs, runRate: ball.runRate, target: ball.target, freeHit: ball.nextFreeHit,
@@ -109,15 +116,22 @@ export function useLiveMatch() {
         overRuns: ball.overComplete ? 0 : ball.overRuns, overStarted: !ball.overComplete,
         updatedAt: ball.updatedAt },
       balls: [...previous.balls, ball].slice(-RECENT_LIMIT)
-    }));
+    };
+    });
   }, [mergeChat, mergeLines]);
 
   const onReset = useCallback(() => {
     setBoard(null);
+    setLines([]);
+    setMessages([]);
     setState(previous => ({ ...previous, status: "loading" }));
     setGeneration(previous => previous + 1);
   }, []);
-  const connection = useWebSocket({ enabled: state.status === "ready", getUrl, onFrame, onReset });
+  const recover = useCallback(async signal => {
+    const data = await requestJson("/matches/demo/balls?since="+cursor.current+"&limit=100", {signal: AbortSignal.any([signal, AbortSignal.timeout(8000)])});
+    if (!signal.aborted) for (const ball of data.balls) onFrame({type:"ball",ball});
+  },[onFrame]);
+  const connection = useWebSocket({ enabled: state.status === "ready", getUrl, onFrame, onReset, recover });
   const seq = state.match?.lastSeq;
   useEffect(() => {
     if (seq == null) return;

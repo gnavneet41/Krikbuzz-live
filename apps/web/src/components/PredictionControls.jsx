@@ -1,12 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import AccountForm from "./AccountForm.jsx";
 import { buckets, predictionWindow } from "@krikbuzz/shared/predictions.js";
 import { requestJson } from "../services/matchApi.js";
 
 const inputStyle = "rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white";
 const buttonStyle = "rounded-lg bg-emerald-300 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50";
 
-export default function PredictionControls({ match, connection, session, setSession }) {
-  const [signup, setSignup] = useState(false);
+export default function PredictionControls({ match, connection, session, setSession, restoreHistory, readyCount }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [selection, setSelection] = useState(null);
@@ -15,20 +15,19 @@ export default function PredictionControls({ match, connection, session, setSess
   const over = selection?.innings === innings && selection.over >= firstOver ? selection.over : firstOver;
   const key = innings + "/" + over;
 
-  async function signIn(event) {
-    event.preventDefault();
-    const fields = Object.fromEntries(new FormData(event.currentTarget));
-    setBusy(true);
-    try {
-      const result = await requestJson(signup ? "/auth/signup" : "/auth/login", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(fields)
-      });
-      setSession(result);
-      setNotice("");
-    } catch (error) { setNotice(error.message); }
-    finally { setBusy(false); }
-  }
-
+  const [records, setRecords] = useState([]);
+  const [historyError,setHistoryError] = useState("");
+  const [refresh,setRefresh] = useState(0);
+  const completedOvers = Math.floor(match.legalBalls/6);
+  useEffect(() => {
+    if (!restoreHistory || session?.user.role !== "fan") return;
+    const controller = new AbortController();
+    requestJson("/matches/"+match.matchId+"/predictions", {signal:controller.signal,headers:{Authorization:"Bearer "+session.token}})
+      .then(({predictions}) => {if (!controller.signal.aborted) {setRecords(predictions || []); setHistoryError("");}})
+      .catch(error => {if (!controller.signal.aborted) setHistoryError(error.message);});
+    return () => controller.abort();
+  },[restoreHistory,session,match.matchId,innings,firstOver,completedOvers,readyCount,refresh]);
+  const existing = submitted[key] || records.some(row => row.innings === innings && row.over === over);
   async function predict(event) {
     event.preventDefault();
     const bucket = new FormData(event.currentTarget).get("bucket");
@@ -39,10 +38,10 @@ export default function PredictionControls({ match, connection, session, setSess
         body: JSON.stringify({ innings, over, bucket })
       });
       setSubmitted(previous => ({ ...previous, [key]: true }));
+      setRefresh(n => n+1);
       setNotice("Saved " + bucket + " runs for innings " + innings + ", over " + over + ".");
     } catch (error) {
       if (error.code === "DUPLICATE_PREDICTION") setSubmitted(previous => ({ ...previous, [key]: true }));
-      if (error.status === 401) { setSession(null); setSubmitted({}); }
       setNotice(error.message);
     } finally { setBusy(false); }
   }
@@ -50,14 +49,7 @@ export default function PredictionControls({ match, connection, session, setSess
   return <section className="mt-6 rounded-3xl border border-slate-700 bg-[#10232c] p-6">
     <h2 className="text-lg font-bold">Predict an over</h2>
     <p className="mt-2 text-sm text-slate-300">Pick before the first delivery. An exact bucket earns 10 points, an adjacent bucket earns 3, and a miss earns 0. Incomplete overs are void.</p>
-    {!session ? <form id="fan-sign-in" onSubmit={signIn} className="mt-4 flex flex-wrap items-end gap-3">
-      {signup && <label>Name <input className={inputStyle} name="name" autoComplete="name" required maxLength={80} /></label>}
-      <label>Email <input className={inputStyle} name="email" autoComplete="email" type="email" required /></label>
-      <label>Password <input className={inputStyle} name="password" type="password" autoComplete={signup ? "new-password" : "current-password"} required minLength={8} /></label>
-      <button className={buttonStyle} disabled={busy}>{signup ? "Create account" : "Sign in"}</button>
-      <button type="button" className="underline" disabled={busy} onClick={() => { setSignup(!signup); setNotice(""); }}>
-        {signup ? "Use existing account" : "Register as a fan"}</button>
-    </form> : <>
+    {!session ? <AccountForm setSession={setSession}/> : <>
       <p className="my-3">{session.user.name} · <button className="underline" disabled={busy} onClick={() => {
         setSession(null); setSubmitted({}); setNotice("");
       }}>Sign out</button></p>
@@ -72,10 +64,15 @@ export default function PredictionControls({ match, connection, session, setSess
             <option value="" disabled>Choose a bucket</option>
             {buckets.map(bucket => <option key={bucket}>{bucket}</option>)}
           </select></label>
-          <button className={buttonStyle} disabled={busy || submitted[key] || connection !== "Connected"}>
-            {submitted[key] ? "Prediction submitted" : "Submit prediction"}</button>
+          <button className={buttonStyle} disabled={busy || existing || connection !== "Connected"}>
+            {existing ? "Prediction submitted" : "Submit prediction"}</button>
         </form>}
     </>}
+    {records.slice(0,8).map(row => <p className="receipt" key={row.innings+"/"+row.over}>
+      Innings {row.innings} · Over {row.over} · {row.bucket} runs · {row.status === "pending" && (row.innings < innings || row.over < firstOver) ? "Locked" : row.status}
+      {row.actualRuns != null && " · "+row.actualRuns+" runs scored"}{row.status !== "pending" && " · "+row.points+" points"}
+    </p>)}
+    {historyError && <p role="alert">{historyError} <button onClick={() => setRefresh(n=>n+1)}>Retry predictions</button></p>}
     {notice && <p role="status" className="mt-3 text-emerald-200">{notice}</p>}
   </section>;
 }

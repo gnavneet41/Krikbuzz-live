@@ -64,7 +64,7 @@ test("chat admits five concurrent attempts, persists approved messages and deliv
     parts: [{ text: JSON.stringify({ verdict: value }) }] } }] });
   const gemini = vi.spyOn(globalThis, "fetch").mockImplementation(async () => verdict("approve"));
   const url = path + "/chat";
-  const post = (token, message) => api.post(url).set("Authorization", "Bearer " + token).send({ message });
+  const post = (token, message) => api.post(url).set("Authorization", "Bearer " + token).send({ text: message });
   const ws = new WebSocket("ws://127.0.0.1:" + server.address().port + "/ws?matchId=demo&since=0");
   try {
     await once(ws, "message");
@@ -370,4 +370,57 @@ test.each([false,true])("an early finish voids unplayed overs and scores only a 
   await predict(tokens[0], { ...pick, innings: 2 }).expect(201);
   await deliver({ batRuns: 0, extras: 1, extraType: "wide" });
   await predict(tokens[1], { ...pick, innings: 2 }).expect(409);
+});
+
+test("prediction history scopes settled results to the authenticated fan",async () => {
+  const history = token => api.get(path+"/predictions").set("Authorization","Bearer "+token);
+  await api.get(path+"/predictions").expect(401);
+  await predict(tokens[0],pick).expect(201);
+  expect((await history(tokens[1]).expect(200)).body.predictions).toEqual([]);
+  for(let i=0;i<6;i++) await deliver();
+  expect((await history(tokens[0]).expect(200)).body.predictions).toEqual([
+    {...pick,status:"settled",actualRuns:6,points:3}
+  ]);
+});
+
+test("older commentary uses an exclusive sequence cursor and stored ball coordinates",async () => {
+  for(let i=0;i<3;i++) await deliver();
+  const page=await api.get(path+"/commentary?before=3").expect(200);
+  expect(page.body.lines.map(line=>[line.seq,line.ball,line.runs])).toEqual([[2,2,1],[1,1,1]]);
+  await api.get(path+"/commentary?before=-1").expect(400);
+});
+
+test("stores named players, tracks strike and preserves India's card during New Zealand's chase", async () => {
+  await Match.updateOne({matchId:"demo"}, {$set:{oversPerInnings:1}});
+  const first = await deliver();
+  expect(first.ball).toMatchObject({striker:"Rohit Sharma",nonStriker:"Shubman Gill",bowler:"Trent Boult"});
+  const wide = await deliver({batRuns:0,extraType:"wide",extras:2});
+  expect(wide.ball.striker).toBe("Shubman Gill");
+  const bye = await deliver({batRuns:0,extraType:"bye",extras:1});
+  expect(bye.ball.striker).toBe("Rohit Sharma");
+  const wicket = await deliver({batRuns:0,isWicket:true});
+  expect(wicket.ball.striker).toBe("Shubman Gill");
+  const boundary = await deliver({batRuns:4});
+  expect(boundary.ball.striker).toBe("Virat Kohli");
+  await deliver({batRuns:0});
+  const last = await deliver({batRuns:0});
+  expect(last.match.playerCard.bowlers[0]).toMatchObject({runs:7,legalBalls:6,wickets:1});
+  expect(last.match.playerCard.batters[2]).toMatchObject({runs:4,fours:1});
+  const chase = await deliver();
+  expect(chase.ball).toMatchObject({striker:"Finn Allen",bowler:"Jasprit Bumrah",target:9});
+  const snapshot=(await api.get("/api/matches").expect(200)).body.matches[0];
+  expect(snapshot.firstInningsCard).toEqual(last.match.playerCard);
+  expect(snapshot.playerCard.team).toBe("New Zealand");
+  const replay=(await api.get(path+"/balls?since=0").expect(200)).body.balls;
+  expect(replay[0].striker).toBe(first.ball.striker);
+});
+
+test("legacy innings keep their totals without retroactive batter attribution",async () => {
+  await Match.updateOne({matchId:"demo"},{$set:{lastSeq:8,totalRuns:12,legalBalls:5,oversPerInnings:1}});
+  const ending=await deliver();
+  expect(ending.ball.striker).toBeUndefined();
+  expect(ending.match.playerCard).toBeNull();
+  const chase=await deliver();
+  expect(chase.match.playerCard.team).toBe("New Zealand");
+  expect(chase.match.target).toBe(14);
 });

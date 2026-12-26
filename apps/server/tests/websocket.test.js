@@ -25,7 +25,7 @@ async function setup(options = {}) {
     const ws = new WebSocket(base + path + since, { origin, ...options });
     const frames = [];
     ws.on("message", data => frames.push(JSON.parse(data)));
-    return { ws, frames, sequences: () => frames.filter(f => f.type === "ball").map(f => f.ball.seq),
+    return { ws, frames, sequences: () => frames.filter(f => f.type === "ball").map(f => f.seq),
       ready: () => vi.waitFor(() => expect(frames.some(f => f.type === "ready")).toBe(true)) };
   }
   return { client, base, store, events, publish: seq => events.emit("ball", ball(seq)) };
