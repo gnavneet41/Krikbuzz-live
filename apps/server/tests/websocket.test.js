@@ -80,6 +80,22 @@ test("50 connected clients receive the same ordered stream", async () => {
   });
 });
 
+test("open sockets receive balls committed by another process without reconnecting", async () => {
+  const { client, store, publish } = await setup({ reconcileMs: 25 });
+  const peers = [client(), client()];
+  await Promise.all(peers.map(peer => peer.ready()));
+  store.watermark.mockResolvedValue(3);
+  await vi.waitFor(() => {
+    for (const peer of peers) expect(peer.sequences()).toEqual([1, 2, 3]);
+  });
+  publish(3);
+  publish(4);
+  store.watermark.mockResolvedValue(4);
+  await vi.waitFor(() => {
+    for (const peer of peers) expect(peer.sequences()).toEqual([1, 2, 3, 4]);
+  });
+});
+
 test("rejects invalid paths, origins, ids and cursors", async () => {
   const { base, client } = await setup();
   for (const [target, requestOrigin, status] of [

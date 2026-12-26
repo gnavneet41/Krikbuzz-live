@@ -16,10 +16,11 @@ const history = {
 };
 
 export function attachMatchFeed(server, { origin, events = deliveryEvents, store = history,
-  heartbeatMs = 30000, maxBufferedBytes = 256 * 1024 }) {
+  heartbeatMs = 30000, reconcileMs = 3000, maxBufferedBytes = 256 * 1024 }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
   const clients = new Map();
   let closing;
+  let reconciling = false;
 
   function send(client, frame) {
     const { ws } = client;
@@ -76,6 +77,27 @@ export function attachMatchFeed(server, { origin, events = deliveryEvents, store
     }
   }
 
+  // Delivery events are process-local. Another process can hold the simulator
+  // lease while this server has viewers, so check the committed watermark once
+  // per tick for all connected viewers of the demo.
+  async function reconcile() {
+    if (reconciling || closing || !clients.size) return;
+    reconciling = true;
+    try {
+      const mark = await store.watermark(DEMO_MATCH_ID);
+      if (closing || mark == null) return;
+      for (const client of clients.values()) {
+        if (mark <= client.cursor || client.ws.readyState !== WebSocket.OPEN) continue;
+        client.through = Math.max(client.through, mark);
+        if (!client.buffering) void catchUp(client, false);
+      }
+    } catch {
+      // Retry on the next tick. Live events can still arrive in the meantime.
+    } finally {
+      reconciling = false;
+    }
+  }
+
   function upgrade(req, socket, head) {
     let url;
     try { url = new URL(req.url, "http://localhost"); } catch { /* Reject below. */ }
@@ -125,6 +147,8 @@ export function attachMatchFeed(server, { origin, events = deliveryEvents, store
   }
   events.on("commentary", publishCommentary);
   server.on("upgrade", upgrade);
+  const reconciliation = setInterval(reconcile, reconcileMs);
+  reconciliation.unref();
   const timer = setInterval(() => {
     for (const client of clients.values()) {
       if (!client.alive) { client.ws.terminate(); continue; }
@@ -138,6 +162,7 @@ export function attachMatchFeed(server, { origin, events = deliveryEvents, store
     close() {
       if (closing) return closing;
       clearInterval(timer);
+      clearInterval(reconciliation);
       events.off("ball", publish);
       events.off("leaderboard", publishLeaderboard);
       events.off("chat", publishChat);
