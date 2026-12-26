@@ -12,7 +12,10 @@ dotenv.config({ quiet: true });
 let stage = "configuration";
 let simulator, server, feed, commentary;
 try {
-  const env = readEnv(process.env);
+  const env = readEnv({
+    ...process.env,
+    CLIENT_ORIGIN: process.env.CLIENT_ORIGIN || process.env.RENDER_EXTERNAL_URL || undefined
+  });
   stage = "MongoDB connection";
   await connectDatabase(env.MONGODB_URI);
   if (env.MONGODB_URI) {
@@ -24,7 +27,7 @@ try {
     await simulator.start();
   }
   stage = "HTTP listener";
-  server = createServer(createApp(env));
+  server = createServer(createApp(env, { serveWeb: process.env.RENDER === "true" }));
   feed = attachMatchFeed(server, { origin: env.CLIENT_ORIGIN });
   server.listen(env.PORT);
   await once(server, "listening");
