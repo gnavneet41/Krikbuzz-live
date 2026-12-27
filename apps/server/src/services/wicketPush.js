@@ -1,5 +1,22 @@
-import { generateRequestDetails } from "web-push";
+import { generateRequestDetails, generateVAPIDKeys } from "web-push";
 import { PushSubscription } from "../models/PushSubscription.js";
+import { PushIdentity } from "../models/PushIdentity.js";
+
+export async function provisionPush(env) {
+  if (pushSettings(env) || env.NODE_ENV !== "production" || !env.CLIENT_ORIGIN.startsWith("https://")) return env;
+  const identity = { _id: "vapid" };
+  let keys = await PushIdentity.findOne(identity).select("+privateKey").lean();
+  if (!keys) {
+    try {
+      keys = await PushIdentity.findOneAndUpdate(identity, { $setOnInsert: generateVAPIDKeys() },
+        { upsert: true, returnDocument: "after", writeConcern: { w: "majority" } }).select("+privateKey").lean();
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      keys = await PushIdentity.findOne(identity).select("+privateKey").lean();
+    }
+  }
+  return { ...env, VAPID_SUBJECT: env.CLIENT_ORIGIN, VAPID_PUBLIC_KEY: keys.publicKey, VAPID_PRIVATE_KEY: keys.privateKey };
+}
 
 export function pushSettings(env) {
   const { VAPID_SUBJECT: subject, VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey } = env;

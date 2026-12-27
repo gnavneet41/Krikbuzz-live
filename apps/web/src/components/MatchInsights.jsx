@@ -57,6 +57,10 @@ export default function MatchInsights({ matchId, readyCount, lines, mergeLines }
         {line.summary && <div className="mt-2 rounded-lg bg-slate-900 p-3"><b>Over {line.over} · {line.summary.partial ? "Incomplete" : "Complete"}</b>
           <p>{line.summary.analysis}</p><small>{line.summary.runs} runs · {line.summary.wickets} wickets · {line.summary.dots} dots · {line.summary.fours} fours · {line.summary.sixes} sixes · {line.summary.extras} extras</small>
           <p className="text-xs">Run rate {line.summary.currentRate} · Required {line.summary.requiredRate ?? "—"} · Last three {line.summary.last3Rate ?? "—"} · Change from previous over {line.summary.comparison ?? "—"}</p></div>}
+        {line.summary?.inningsHighlights?.length > 0 && <div className="mt-2 rounded-lg bg-slate-900 p-3">
+          <h3 className="font-bold">Innings {line.innings} highlights</h3>
+          <ul className="list-disc pl-5">{line.summary.inningsHighlights.map(highlight => <li key={highlight}>{highlight}</li>)}</ul>
+        </div>}
       </article>) : important && snapshot.length ? "No key events on this page." : history}</div>
     {history.includes("unavailable") && <button onClick={() => setRetry(n=>n+1)}>Retry history</button>}
     {more && snapshot.length > 0 && <button disabled={loading} onClick={older}>{loading ? "Loading…" : "Load older commentary"}</button>}

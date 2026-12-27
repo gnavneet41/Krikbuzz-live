@@ -41,6 +41,21 @@ export async function choose(env, instruction, input, choices) {
   return value;
 }
 
+export function inningsHighlightOptions(ball) {
+  const stats = ball.stats;
+  if (!ball.inningsComplete || !stats) return [];
+  const biggest = stats.overs.reduce((best, over) => !best || over.runs > best.runs ? over : best, null);
+  return [
+    "Innings " + ball.innings + " finished at " + ball.totalRuns + "/" + ball.wickets +
+      " in " + formatOvers(ball.legalBalls) + " overs.",
+    "The batting side hit " + stats.all.fours + " fours and " + stats.all.sixes + " sixes.",
+    "The innings run rate was " + stats.all.rate + " per over.",
+    ...(biggest ? ["The highest-scoring over was over " + biggest.over + " with " + biggest.runs + " runs."] : []),
+    ...(stats.chase ? [stats.chase.needed ? "The chase ended " + stats.chase.needed + " runs short of the target."
+      : "The batting side reached its target of " + stats.chase.target + "."] : [])
+  ];
+}
+
 function commentaryFacts(ball) {
   const outcome = [];
   const context = [];
@@ -81,21 +96,25 @@ function commentaryFacts(ball) {
     if (stats.delta != null) analysis.push("Over " + over.over + ": " + stats.trend + ".");
     if (stats.completed >= 3) analysis.push("The last three overs went for " + stats.last3.runs + " at " + stats.last3.rate + " per over.");
   }
-  return { seq: ball.seq, outcome, context, analysis };
+  return { seq: ball.seq, outcome, context, analysis, highlights: inningsHighlightOptions(ball) };
 }
 
 export async function generateCommentary(env, balls) {
   const facts = balls.map(commentaryFacts);
-  const rows = await structured(env, "For each delivery combine the most informative outcome and context. Prefer streaks, milestones and chase pressure. Choose zero-based indices from that delivery's lists. For a completed over select an analysis index, otherwise -1. Return seq, outcome, context, analysis.",
+  const rows = await structured(env, "For each delivery combine the most informative outcome and context. Prefer streaks, milestones and chase pressure. Choose zero-based indices from that delivery's lists. For a completed over select an analysis index, otherwise -1. If the highlights list is populated, select exactly three distinct highlight indices, ordered by importance. Otherwise return an empty highlights list.",
     facts, { type: "ARRAY", items: { type: "OBJECT", required: ["seq","outcome","context","analysis"],
-      properties: Object.fromEntries(["seq","outcome","context","analysis"].map(key => [key,{ type: "INTEGER" }])) } }, 12000);
+      properties: { seq: { type: "INTEGER" }, outcome: { type: "INTEGER" }, context: { type: "INTEGER" },
+        analysis: { type: "INTEGER" }, highlights: { type: "ARRAY", items: { type: "INTEGER" }, maxItems: 3 } } } }, 12000);
   if (!Array.isArray(rows)) throw new Error("Invalid commentary response");
   return facts.map(f => {
     const matches = rows.filter(row => row?.seq === f.seq);
     const r = matches[0];
     if (matches.length !== 1 || ![r.outcome,r.context,r.analysis].every(Number.isInteger) ||
         !f.outcome[r.outcome] || !f.context[r.context] || (f.analysis.length ? !f.analysis[r.analysis] : r.analysis !== -1)) return null;
-    return { text: f.outcome[r.outcome] + "; " + f.context[r.context] + ".", analysis: f.analysis[r.analysis] };
+    const highlights = Array.isArray(r.highlights) && r.highlights.length === 3 &&
+      new Set(r.highlights).size === 3 && r.highlights.every(index => Number.isInteger(index) && f.highlights[index])
+      ? r.highlights.map(index => f.highlights[index]) : undefined;
+    return { text: f.outcome[r.outcome] + "; " + f.context[r.context] + ".", analysis: f.analysis[r.analysis], highlights };
   });
 }
 

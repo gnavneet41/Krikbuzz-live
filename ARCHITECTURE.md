@@ -26,6 +26,7 @@ flowchart LR
 | Chat messages | Approved per-match fan messages |
 | Commentary | Per-delivery job state, generated or fallback text, and innings highlights |
 | Push subscriptions | Browser endpoints and encryption keys for opted-in fans |
+| Push identity | Stable server signing key pair for HTTPS production when deployment secrets are unset |
 
 ## Reconnect and ordering
 

@@ -42,6 +42,11 @@ export function readEnv(input) {
   if (env.MONGODB_URI && env.JWT_SECRET.length < 32) {
     throw new Error("JWT_SECRET must contain at least 32 characters");
   }
+  const push = [env.VAPID_SUBJECT, env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY];
+  if (push.some(Boolean) && (!push.every(Boolean) || !/^B[A-Za-z0-9_-]{86}$/.test(env.VAPID_PUBLIC_KEY) ||
+    !/^[A-Za-z0-9_-]{43}$/.test(env.VAPID_PRIVATE_KEY))) {
+    throw new Error("Set a valid VAPID subject and key pair together");
+  }
   if (env.ADMIN_BOOTSTRAP_ENABLED && (
     !env.MONGODB_URI || !z.email().safeParse(env.ADMIN_BOOTSTRAP_EMAIL).success ||
     env.ADMIN_BOOTSTRAP_TOKEN.length < 32 ||

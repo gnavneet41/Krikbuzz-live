@@ -3,7 +3,7 @@ import { Ball } from "../models/Ball.js";
 import { Match } from "../models/Match.js";
 import { Commentary } from "../models/Commentary.js";
 import { DEMO_MATCH_ID, deliveryEvents } from "./matchService.js";
-import { generateCommentary, initialLine } from "./matchAi.js";
+import { generateCommentary, initialLine, inningsHighlightOptions } from "./matchAi.js";
 import { statsAt, overSummary } from "./inningsStats.js";
 
 export function createCommentaryWorker(env, matchId = DEMO_MATCH_ID, batchIntervalMs = 6500) {
@@ -85,7 +85,12 @@ export function createCommentaryWorker(env, matchId = DEMO_MATCH_ID, batchInterv
       if (line) Object.assign(result, { text: line.text, source: "gemini" });
       else result.fallbackReason = reason ?? "unverified commentary";
       const summary = overSummary(ball.stats, line?.analysis);
-      if (summary) result.summary = summary;
+      if (summary) {
+        if (ball.inningsComplete) {
+          summary.inningsHighlights = line?.highlights ?? inningsHighlightOptions(ball).slice(0, 3);
+        }
+        result.summary = summary;
+      }
       const written = await Commentary.updateOne({ _id: job._id, lease }, { $set: { ...result,
         availableAt: retry ? new Date(Math.max(quotaUntil, Date.now() + 1000 * 2 ** job.attempts)) : null },
         $unset: { lease: 1, ...(line ? { fallbackReason: 1 } : {}) } });

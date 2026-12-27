@@ -24,7 +24,7 @@ import { Prediction } from "../src/models/Prediction.js";
 import { LeaderboardEntry } from "../src/models/LeaderboardEntry.js";
 import { appendBall, deliveryEvents, ensureDemoMatch } from "../src/services/matchService.js";
 import { PushSubscription } from "../src/models/PushSubscription.js";
-import { startWicketPush } from "../src/services/wicketPush.js";
+import { provisionPush, startWicketPush } from "../src/services/wicketPush.js";
 import { settlePredictions } from "../src/services/predictionService.js";
 import { attachMatchFeed } from "../src/websocket/matchFeed.js";
 
@@ -227,6 +227,35 @@ test("wicket push requires auth, restricts endpoints, and expires dead browser s
     })));
     await vi.waitFor(async () => expect(await PushSubscription.countDocuments({ endpoint })).toBe(0));
   } finally { stop(); provider.mockRestore(); }
+});
+
+test("HTTPS production instances share a stable push identity and publish only the public key", async () => {
+  const env = readEnv({ NODE_ENV: "production", MONGODB_URI: uri,
+    CLIENT_ORIGIN: "https://example.test", JWT_SECRET: randomBytes(32).toString("hex") });
+  const [first, second] = await Promise.all([provisionPush(env), provisionPush(env)]);
+  expect(first.VAPID_PRIVATE_KEY).toHaveLength(43);
+  expect(first.VAPID_PRIVATE_KEY).toBe(second.VAPID_PRIVATE_KEY);
+  expect(first.VAPID_PUBLIC_KEY).toBe(second.VAPID_PUBLIC_KEY);
+  await request(createApp(first)).get("/api/push/key").expect(200, { publicKey: first.VAPID_PUBLIC_KEY });
+});
+
+test("the final delivery persists three verified Gemini-selected innings highlights", async () => {
+  for (let i = 0; i < 18; i += 1) await deliver();
+  const provider = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    aiResponse([{ seq: 18, outcome: 0, context: 0, analysis: 0, highlights: [3, 0, 2] }]));
+  const worker = createCommentaryWorker({ GEMINI_API_KEY: "test", GEMINI_MATCH_MODEL: "test" }, "demo", 0);
+  worker.start();
+  try {
+    await vi.waitFor(async () => {
+      const line = await Commentary.findOne({ matchId: "demo", seq: 18 }).lean();
+      expect(line.source).toBe("gemini");
+      expect(line.summary.inningsHighlights).toEqual([
+        "The highest-scoring over was over 1 with 6 runs.",
+        "Innings 1 finished at 18/0 in 3.0 overs.",
+        "The innings run rate was 6 per over."
+      ]);
+    });
+  } finally { await worker.stop(); provider.mockRestore(); }
 });
 
 test("quota cooldown and claims survive worker replacement; only one worker calls Gemini per attempt", async () => {

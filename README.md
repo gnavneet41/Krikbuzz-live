@@ -46,7 +46,7 @@ Innings summaries, cross-instance Redis pub/sub, wicket Web Push, offline scorec
 
 - Set `MONGODB_URI`, `JWT_SECRET` and `GEMINI_API_KEY` on Render. Use an always-on instance for a continuous demo and set `CLIENT_ORIGIN` to the public HTTPS origin if Render does not provide it automatically.
 - For two API instances, use the same MongoDB replica set and `REDIS_URL` on both. For local Redis, run `docker compose --profile scale up -d --wait` and use `redis://127.0.0.1:6379`. Connect a WebSocket to each instance and compare delivery sequences. The simulator lease elects one writer.
-- Generate a Web Push key pair locally with `npm exec -w apps/server -- web-push generate-vapid-keys`. Store the keys as `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` in the deployment environment and set `VAPID_SUBJECT` to a contact URI such as `mailto:ops@example.com`. Fans enable wicket alerts from their account on a supported HTTPS browser. On iOS, open the installed Home Screen app. Keep the VAPID key pair stable across deployments.
+- HTTPS production generates a stable Web Push key pair and stores it in MongoDB. To manage keys yourself, run `npm exec -w apps/server -- web-push generate-vapid-keys` and set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` together. Fans enable wicket alerts from their account on a supported HTTPS browser. On iOS, open the installed Home Screen app. Keep the VAPID key pair stable across deployments.
 - To verify offline use, load the production build online until a score appears and the service worker is active. Go offline and reopen the scorecard. The saved score, recent balls and available batting and bowling cards remain readable.
 
 ## AI usage log

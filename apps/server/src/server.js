@@ -9,19 +9,21 @@ import { createSimulator } from "./simulator/simulator.js";
 import { createCommentaryWorker } from "./services/commentaryWorker.js";
 import { deliveryEvents } from "./services/matchService.js";
 import { createLiveRelay } from "./services/liveRelay.js";
-import { startWicketPush } from "./services/wicketPush.js";
+import { provisionPush, startWicketPush } from "./services/wicketPush.js";
 
 dotenv.config({ quiet: true });
 let stage = "configuration";
 let simulator, server, feed, commentary, relay, stopPush;
 try {
-  const env = readEnv({
+  let env = readEnv({
     ...process.env,
     CLIENT_ORIGIN: process.env.CLIENT_ORIGIN || process.env.RENDER_EXTERNAL_URL || undefined
   });
   stage = "MongoDB connection";
   await connectDatabase(env.MONGODB_URI);
   if (env.MONGODB_URI) {
+    stage = "Wicket push identity initialization";
+    env = await provisionPush(env);
     stage = "simulator initialization";
     simulator = createSimulator({
       enabled: env.SIMULATOR_ENABLED, intervalMs: env.BALL_INTERVAL_MS,
