@@ -10,6 +10,7 @@ import AccountForm from "./AccountForm.jsx";
 import AdminControls from "./AdminControls.jsx";
 import { requestJson } from "../services/matchApi.js";
 import AskTheMatch from "./AskTheMatch.jsx";
+import WicketAlerts from "./WicketAlerts.jsx";
 
 const destinations = [["live","Live"],["predict","Predict"],["standings","Leaderboard"],["chat","Chat"],["ask","Ask"]];
 export default function LiveMatch() {
@@ -73,11 +74,13 @@ export default function LiveMatch() {
         {view === "overview" && match?.fixtureName && <a className="match-cta" href="#live">Open match centre →</a>}</div></div>
       {!match && view !== "account" && <LiveScoreboard {...feed} />}
       {notification && <div role="status" className="toast">{notification}<button aria-label="Dismiss notification" onClick={()=>setNotification("")}>×</button></div>}
+      {feed.status === "offline" && <p role="status">Showing the last saved scorecard. Reconnecting…</p>}
       {view === "account" && <section className="panel account-screen" aria-labelledby="account-title">
         <h2 id="account-title">{session ? session.user.name : "Fan clubhouse"}</h2>
         {session ? <>
           <p className="capitalize">{session.user.role} account</p>
           <button className="match-cta" onClick={()=>changeSession(null)}>Sign out</button>
+          <WicketAlerts key={session.user.id} token={session.token} />
           {match && session.user.role === "admin" && <AdminControls matchId={match.matchId} session={session} setSession={changeSession}/>}
         </> : <AccountForm setSession={changeSession}/>}
       </section>}

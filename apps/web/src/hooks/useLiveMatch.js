@@ -4,11 +4,18 @@ import { useWebSocket } from "./useWebSocket.js";
 import { API_BASE, requestJson } from "../services/matchApi.js";
 
 const RECENT_LIMIT = 8;
+const SCORECARD_KEY = "krikbuzz.demo.scorecard.v1";
 
 export function useLiveMatch() {
   const cursor = useRef(0);
   const [generation, setGeneration] = useState(0);
   const [state, setState] = useState({ match: null, balls: [], status: "loading" });
+  useEffect(() => {
+    if (state.status !== "ready" || !state.match) return;
+    try {
+      localStorage.setItem(SCORECARD_KEY, JSON.stringify({ match: state.match, balls: state.balls }));
+    } catch { /* Storage may be disabled or full. */ }
+  }, [state]);
   const [idleAtSeq, setIdleAtSeq] = useState(null);
   const [board, setBoard] = useState(null);
   const [readyCount, setReadyCount] = useState(0);
@@ -55,7 +62,15 @@ export function useLiveMatch() {
         setState({ match, balls: balls.filter(ball => ball.seq <= match.lastSeq), status: "ready" });
       } catch {
         if (active) {
-          setState(previous => ({ ...previous, status: "error" }));
+          let saved;
+          try { saved = JSON.parse(localStorage.getItem(SCORECARD_KEY)); } catch { /* No saved scorecard. */ }
+          setState(previous => {
+            if (previous.match) return { ...previous, status: "offline" };
+            if (saved?.match?.matchId === "demo" && Array.isArray(saved.balls)) {
+              return { ...saved, status: "offline" };
+            }
+            return { ...previous, status: "error" };
+          });
           timer = setTimeout(load, 2000);
         }
       } finally { clearTimeout(timeout); }

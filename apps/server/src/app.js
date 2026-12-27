@@ -4,6 +4,7 @@ import helmet from "helmet";
 import { fileURLToPath } from "node:url";
 import { authRoutes } from "./routes/authRoutes.js";
 import { matchRoutes } from "./routes/matchRoutes.js";
+import { pushRoutes } from "./routes/pushRoutes.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { databaseStatus } from "./config/database.js";
 
@@ -29,6 +30,7 @@ export function createApp(env, { serveWeb = false } = {}) {
   app.use(express.json({ limit: "16kb" }));
   app.use("/api/auth", authRoutes(env));
   app.use("/api/matches", matchRoutes(env));
+  app.use("/api/push", pushRoutes(env));
   if (serveWeb) {
     app.use("/api", (req, res) => res.status(404).json({ error: "Route not found" }));
     app.use(express.static(fileURLToPath(new URL("../../web/dist/", import.meta.url))));

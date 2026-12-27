@@ -115,6 +115,7 @@ export function linesFor(ball) {
 }
 
 const topics = {
+  topScorer: /^(?:who (?:is|has been) (?:the )?)?(?:top|highest) (?:run[- ]?)?scorer(?: (?:in |of )?(?:this |the )?(?:match|innings))?$/,
   required: /^(?:what(?:'s| is) (?:the )?)?required run rate$/,
   needed: /^(?:how many )?runs (?:are )?(?:required|needed)(?: to win)?$/,
   remaining: /^(?:(?:how many )?(?:legal )?(?:balls|deliveries) (?:are )?(?:left|remaining)|remaining (?:legal )?(?:balls|deliveries))$/,
@@ -141,7 +142,7 @@ export async function askMatch(matchId, question, env) {
   const normalized = question.toLowerCase().replace(/[?.!]+$/, "").replaceAll("’", "'").replace(/\s+/g, " ").trim();
   const short = normalized.replace(/^(?:please )?(?:show me |tell me |what is |what's )(?:the )?/, "");
   const expected = Object.keys(topics).find(key => topics[key].test(normalized) || topics[key].test(short));
-  const refuse = () => new ApiError(422, "Try an innings, over, chase or momentum question. Player records are unavailable.", "UNSUPPORTED_QUESTION");
+  const refuse = () => new ApiError(422, "Try a top scorer, innings, over, chase or momentum question.", "UNSUPPORTED_QUESTION");
   if (!expected) throw refuse();
   let intent;
   try {
@@ -153,6 +154,19 @@ export async function askMatch(matchId, question, env) {
   let answer;
   const unavailable = () => new ApiError(422, "This statistic is unavailable at this point in the innings.", "STAT_UNAVAILABLE");
   switch (intent) {
+    case "topScorer": {
+      const inningsOnly = normalized.endsWith("innings");
+      const cards = [match.playerCard];
+      if (!inningsOnly && match.innings % 2 === 0) cards.push(match.firstInningsCard);
+      if (!match.lastSeq || cards.some(card => !card?.batters?.length)) throw unavailable();
+      const batters = cards.flatMap(card => card.batters.filter(batter => batter.runs > 0 || batter.legalBalls > 0));
+      if (!batters.length) throw unavailable();
+      const highest = Math.max(...batters.map(batter => batter.runs));
+      const names = batters.filter(batter => batter.runs === highest).map(batter => batter.name);
+      answer = names.join(", ") + " — " + highest + (highest === 1 ? " run" : " runs") +
+        (names.length > 1 ? " each" : "") + (inningsOnly ? " this innings." : " in this match.");
+      break;
+    }
     case "score": answer = "The score is " + match.totalRuns + "/" + match.wickets + "."; break;
     case "wickets": answer = "Wickets lost: " + match.wickets + "."; break;
     case "overs": answer = "Overs bowled: " + formatOvers(match.legalBalls) + "."; break;

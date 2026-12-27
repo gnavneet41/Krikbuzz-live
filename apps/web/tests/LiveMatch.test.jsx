@@ -11,6 +11,7 @@ import {
 
 import App from "../src/App.jsx";
 import LiveMatch from "../src/components/LiveMatch.jsx";
+import AskTheMatch from "../src/components/AskTheMatch.jsx";
 
 const match = (overrides = {}) => ({
   matchId: "demo",
@@ -48,6 +49,7 @@ const json = (body, status = 200) =>
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -87,6 +89,39 @@ function stub(matchData, balls = [ball]) {
     return json({ balls });
   });
 }
+
+test("reopens the last saved scorecard when the network is unavailable", async () => {
+  vi.stubGlobal("fetch", stub([match()]));
+  const online = render(<App />);
+  await screen.findByText("12/1");
+  online.unmount();
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Offline")));
+  render(<App />);
+  await screen.findByText(/Showing the last saved scorecard/);
+  expect(screen.getByText("12/1")).toBeTruthy();
+  expect(sockets).toHaveLength(1);
+});
+
+test("voice input fills an editable question that uses the normal Ask route", async () => {
+  let recorder;
+  vi.stubGlobal("SpeechRecognition", class {
+    start() { recorder = this; }
+    abort() {}
+  });
+  const fetch = vi.fn().mockResolvedValue(json({ answer: "Rohit Sharma has 4 runs." }));
+  vi.stubGlobal("fetch", fetch);
+  render(<AskTheMatch matchId="demo" />);
+  fireEvent.click(screen.getByRole("button", { name: "Use microphone" }));
+  act(() => {
+    recorder.onresult({ results: [[{ transcript: "Who is the top scorer?" }]] });
+    recorder.onend();
+  });
+  expect(screen.getByRole("textbox", { name: "Match question" }).value).toBe("Who is the top scorer?");
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  await screen.findByText("Rohit Sharma has 4 runs.");
+  expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/matches/demo/ask"),
+    expect.objectContaining({ body: JSON.stringify({ question: "Who is the top scorer?" }) }));
+});
 
 test("homepage renders live scoreboard", async () => {
   vi.stubGlobal("fetch", stub([match()]));

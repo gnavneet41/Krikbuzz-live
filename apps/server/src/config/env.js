@@ -15,6 +15,10 @@ const schema = z.object({
     }
   }).default("http://localhost:3000"),
   MONGODB_URI: z.string().trim().regex(/^(?:mongodb(?:\+srv)?:\/\/.+)?$/).default(""),
+  REDIS_URL: z.string().trim().regex(/^(?:rediss?:\/\/.+)?$/).default(""),
+  VAPID_SUBJECT: z.string().trim().regex(/^(?:mailto:[^\s]+|https:\/\/[^\s]+)?$/).default(""),
+  VAPID_PUBLIC_KEY: z.string().trim().default(""),
+  VAPID_PRIVATE_KEY: z.string().trim().default(""),
   SIMULATOR_ENABLED: z.enum(["true", "false"]).default("true").transform(v => v === "true"),
   BALL_INTERVAL_MS: z.coerce.number().int().min(1000).max(2500).default(2500),
   OVERS_PER_INNINGS: z.coerce.number().int().min(1).max(20).default(20),

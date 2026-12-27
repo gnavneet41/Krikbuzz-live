@@ -7,10 +7,13 @@ import { readEnv } from "./config/env.js";
 import { connectDatabase, disconnectDatabase } from "./config/database.js";
 import { createSimulator } from "./simulator/simulator.js";
 import { createCommentaryWorker } from "./services/commentaryWorker.js";
+import { deliveryEvents } from "./services/matchService.js";
+import { createLiveRelay } from "./services/liveRelay.js";
+import { startWicketPush } from "./services/wicketPush.js";
 
 dotenv.config({ quiet: true });
 let stage = "configuration";
-let simulator, server, feed, commentary;
+let simulator, server, feed, commentary, relay, stopPush;
 try {
   const env = readEnv({
     ...process.env,
@@ -28,7 +31,9 @@ try {
   }
   stage = "HTTP listener";
   server = createServer(createApp(env, { serveWeb: process.env.RENDER === "true" }));
-  feed = attachMatchFeed(server, { origin: env.CLIENT_ORIGIN });
+  if (env.REDIS_URL) relay = createLiveRelay(env.REDIS_URL, deliveryEvents);
+  feed = attachMatchFeed(server, { origin: env.CLIENT_ORIGIN, events: relay?.events });
+  stopPush = startWicketPush(env, deliveryEvents);
   server.listen(env.PORT);
   await once(server, "listening");
   if (env.MONGODB_URI) {
@@ -41,6 +46,8 @@ try {
   async function shutdown() {
     if (shuttingDown) return;
     shuttingDown = true;
+    stopPush?.();
+    relay?.close();
     try {
       await Promise.all([new Promise((resolve, reject) => {
         server.close(error => error ? reject(error) : resolve());
@@ -54,6 +61,8 @@ try {
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
 } catch (error) {
+  stopPush?.();
+  relay?.close();
   console.error(stage === "configuration" ? error.message : "Startup failed at " + stage);
   try { await Promise.all([simulator?.stop(), feed?.close()]); } finally {
     if (server?.listening) server.close();

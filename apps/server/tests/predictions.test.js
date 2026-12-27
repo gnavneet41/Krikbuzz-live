@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import mongoose from "mongoose";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
-import { randomBytes } from "node:crypto";
+import { createECDH, randomBytes } from "node:crypto";
+import { generateVAPIDKeys } from "web-push";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { WebSocket } from "ws";
@@ -21,7 +22,9 @@ import { Match } from "../src/models/Match.js";
 import { Ball } from "../src/models/Ball.js";
 import { Prediction } from "../src/models/Prediction.js";
 import { LeaderboardEntry } from "../src/models/LeaderboardEntry.js";
-import { appendBall, ensureDemoMatch } from "../src/services/matchService.js";
+import { appendBall, deliveryEvents, ensureDemoMatch } from "../src/services/matchService.js";
+import { PushSubscription } from "../src/models/PushSubscription.js";
+import { startWicketPush } from "../src/services/wicketPush.js";
 import { settlePredictions } from "../src/services/predictionService.js";
 import { attachMatchFeed } from "../src/websocket/matchFeed.js";
 
@@ -180,6 +183,50 @@ test("Ask verifies the requested intent and derives facts from the persisted inn
     gemini.mockResolvedValueOnce(Response.json({}, { status: 429 }));
     await ask("What is the score?").expect(503);
   } finally { gemini.mockRestore(); }
+});
+
+test("Ask ranks current and previous innings batters and preserves ties", async () => {
+  for (let i = 0; i < 18; i += 1) await deliver({ batRuns: i === 0 ? 4 : 0 });
+  await deliver({ batRuns: 4 });
+  const provider = vi.spyOn(globalThis, "fetch").mockImplementation(async () => aiResponse("topScorer"));
+  const ask = question => api.post(path + "/ask").send({ question });
+  try {
+    expect((await ask("Who is the top scorer?").expect(200)).body.answer)
+      .toBe("Finn Allen, Rohit Sharma — 4 runs each in this match.");
+    expect((await ask("Top scorer this innings").expect(200)).body.answer)
+      .toBe("Finn Allen — 4 runs this innings.");
+    await Match.updateOne({ matchId: "demo" }, { $unset: { firstInningsCard: "" } });
+    await ask("Who is the top scorer?").expect(422);
+  } finally { provider.mockRestore(); }
+});
+
+test("wicket push requires auth, restricts endpoints, and expires dead browser subscriptions", async () => {
+  const vapid = generateVAPIDKeys();
+  const env = readEnv({ NODE_ENV: "test", MONGODB_URI: uri, VAPID_SUBJECT: "mailto:push@example.test",
+    VAPID_PUBLIC_KEY: vapid.publicKey, VAPID_PRIVATE_KEY: vapid.privateKey,
+    JWT_SECRET: randomBytes(32).toString("hex"), CLIENT_ORIGIN: "http://localhost:3000" });
+  const push = request(createApp(env));
+  const token = issueToken(await User.findOne({ name: "Ada" }), env);
+  const route = "/api/push/subscriptions";
+  const device = createECDH("prime256v1");
+  const keys = { p256dh: device.generateKeys().toString("base64url"), auth: randomBytes(16).toString("base64url") };
+  const endpoint = "https://fcm.googleapis.com/fcm/send/test-device";
+  await push.get("/api/push/key").expect(200, { publicKey: vapid.publicKey });
+  await push.post(route).send({ endpoint, keys }).expect(401);
+  const subscribe = target => push.post(route).set("Authorization", "Bearer " + token).send({ endpoint: target, keys });
+  await subscribe("https://fcm.googleapis.com@127.0.0.1/").expect(400);
+  await subscribe(endpoint).expect(201);
+  const provider = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 410 }));
+  const stop = startWicketPush(env, deliveryEvents);
+  try {
+    await deliver();
+    expect(provider).not.toHaveBeenCalled();
+    await deliver({ batRuns: 0, isWicket: true });
+    await vi.waitFor(() => expect(provider).toHaveBeenCalledWith(endpoint, expect.objectContaining({
+      method: "POST", redirect: "error", body: expect.any(Buffer)
+    })));
+    await vi.waitFor(async () => expect(await PushSubscription.countDocuments({ endpoint })).toBe(0));
+  } finally { stop(); provider.mockRestore(); }
 });
 
 test("quota cooldown and claims survive worker replacement; only one worker calls Gemini per attempt", async () => {

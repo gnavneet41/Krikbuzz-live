@@ -2,6 +2,8 @@
 
 Krikbuzz Live is a mobile-first cricket match centre. The simulated `demo` match loops between innings and publishes a delivery every 2.5 seconds under normal operation. Guests can follow the score and leaderboard. Fans can sign up to chat and predict the next over.
 
+[Open the live match centre](https://krikbuzz-live-oem7.onrender.com)
+
 ## Local setup
 
 Use Node.js 24, npm and Docker Compose. MongoDB must run as a replica set because the API uses transactions.
@@ -38,7 +40,14 @@ Run `npm test`, `npm run lint` and `npm run build`. The server tests include a l
 
 Auth, scorekeeping, replay, predictions, leaderboard, chat and the responsive React UI are implemented. Render deployment configuration is in `render.yaml`. The production fan-out latency and provider quota require verification on the deployed instance.
 
-Innings summaries are implemented. Redis pub/sub, wicket push notifications, offline PWA scorecards and voice input are open.
+Innings summaries, cross-instance Redis pub/sub, wicket Web Push, offline scorecards and voice questions are implemented. Voice input uses the browser's speech recognition when available and lets the fan edit the transcript before submitting.
+
+### Deployment setup
+
+- Set `MONGODB_URI`, `JWT_SECRET` and `GEMINI_API_KEY` on Render. Use an always-on instance for a continuous demo and set `CLIENT_ORIGIN` to the public HTTPS origin if Render does not provide it automatically.
+- For two API instances, use the same MongoDB replica set and `REDIS_URL` on both. For local Redis, run `docker compose --profile scale up -d --wait` and use `redis://127.0.0.1:6379`. Connect a WebSocket to each instance and compare delivery sequences. The simulator lease elects one writer.
+- Generate a Web Push key pair locally with `npm exec -w apps/server -- web-push generate-vapid-keys`. Store the keys as `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` in the deployment environment and set `VAPID_SUBJECT` to a contact URI such as `mailto:ops@example.com`. Fans enable wicket alerts from their account on a supported HTTPS browser. On iOS, open the installed Home Screen app. Keep the VAPID key pair stable across deployments.
+- To verify offline use, load the production build online until a score appears and the service worker is active. Go offline and reopen the scorecard. The saved score, recent balls and available batting and bowling cards remain readable.
 
 ## AI usage log
 
@@ -46,7 +55,7 @@ Innings summaries are implemented. Redis pub/sub, wicket push notifications, off
 | --- | --- | --- |
 | Delivery commentary | Verified delivery facts and available innings context | A background worker validates the selected phrases and persists the line. Provider failures can produce deterministic fallback commentary. |
 | Innings summary | Fact options calculated from stored deliveries | The server validates selected highlight references. |
-| Ask the match | The fan's question and supported intent choices | The server checks the returned intent and formats the answer from stored statistics. Unsupported questions are refused. |
+| Ask the match | The fan's question and supported intent choices | The server checks the returned intent and formats the answer from stored statistics, including tied top scorers. Unsupported questions are refused. |
 | Chat moderation | Submitted chat text | A structured safety verdict gates storage and broadcast. The API returns 503 when moderation is unavailable. |
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the data model and walkthrough.
